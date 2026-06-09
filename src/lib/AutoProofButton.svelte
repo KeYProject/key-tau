@@ -16,8 +16,6 @@
 
         const options: StrategyOptions = {
             method: null,
-            dep: null,
-            query: null,
             nonLinArith: null,
             maxSteps: 1_000_000,
             stopMode: null,

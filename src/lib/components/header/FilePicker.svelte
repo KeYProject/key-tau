@@ -39,13 +39,10 @@ It would be better if the caller can decide on the style instead. */
 
     .btn {
         box-shadow: none;
-
-        padding: 4px 10px;
+        padding: 7px;
         border: none;
         cursor: pointer;
         background-color: transparent;
-
-        padding: 7px;
         border-radius: 0;
     }
 

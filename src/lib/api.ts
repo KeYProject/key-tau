@@ -7,7 +7,7 @@ export class Client {
             params: payload,
         });
 
-        console.log(resp);
+        console.debug(resp);
 
         if (resp.error) {
             let err = new ApiError();
@@ -109,7 +109,7 @@ export class Client {
     ///
     /// The proof must have been loaded previously and not yet been disposed.
     /// Returns an ApiError if saving fails for any reason.
-    public async saveProof(proof: ProofId, path: String): Promise<void> {
+    public async saveProof(proof: ProofId, path: string): Promise<void> {
         return await this.send("proof/save", [proof, path]);
     }
 }

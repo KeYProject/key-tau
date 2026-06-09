@@ -61,8 +61,8 @@
             .goalPrint(nodeId, options)
             .then((res: NodeTextDesc) => {
                 state.loading = false;
-                state.sequent = res.result;
-                state.taclet = res.tacletApplicationInfo;
+                state.sequent = res.sequent;
+                state.taclet = res.tacletAppInfo;
             })
             .catch((err: any) => {
                 state.loading = false;

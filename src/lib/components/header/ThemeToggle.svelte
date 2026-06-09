@@ -2,11 +2,7 @@
     import { onMount } from "svelte";
 
     type Theme = "dark" | "light";
-    let theme: Theme = "dark";
-
-    /* =========================
-       THEME
-    ========================= */
+    let theme: Theme = $state("dark");
 
     function applyTheme(t: Theme) {
         theme = t;
@@ -18,12 +14,8 @@
         applyTheme(theme === "dark" ? "light" : "dark");
     }
 
-    /* =========================
-       FONT SCALING
-    ========================= */
-
     const FONT_KEY = "keyui.fontScale";
-    let fontScale: number = 1;
+    let fontScale: number = $state(1);
 
     function applyFontScale(scale: number) {
         document.documentElement.style.setProperty(
@@ -45,7 +37,6 @@
     }
 
     onMount(() => {
-        // Load theme
         const saved = localStorage.getItem("theme") as Theme | null;
         if (saved === "dark" || saved === "light") {
             applyTheme(saved);
@@ -56,14 +47,13 @@
             applyTheme(prefersLight ? "light" : "dark");
         }
 
-        // Load font scale
         fontScale = loadFontScale();
         applyFontScale(fontScale);
     });
 </script>
 
 <div class="settings-wrapper">
-    <button on:click={toggle} class="theme-btn">
+    <button onclick={toggle} class="theme-btn">
         {theme === "dark" ? "Light" : "Dark"}
     </button>
 
@@ -76,7 +66,7 @@
                 max="1.6"
                 step="0.05"
                 bind:value={fontScale}
-                on:input={() => saveFontScale(fontScale)}
+                oninput={() => saveFontScale(fontScale)}
             />
             <span>{Math.round(fontScale * 100)}%</span>
         </label>

@@ -1,39 +1,34 @@
 <script lang="ts">
-    import { createEventDispatcher, onMount } from "svelte";
+    import type { Snippet } from "svelte";
 
-    export let open: boolean = false;
-    export let closeOnBackdrop: boolean = true;
+    type Props = {
+        open: boolean;
+        closeOnBackdrop?: boolean;
+        onclose: () => void;
+        children: Snippet;
+    };
 
-    const dispatch = createEventDispatcher();
-
-    function close() {
-        dispatch("close");
-    }
+    let { open, closeOnBackdrop = true, onclose, children }: Props = $props();
 
     function onBackdropClick() {
-        if (closeOnBackdrop) close();
+        if (closeOnBackdrop) onclose();
     }
 
     function onKeydown(event: KeyboardEvent) {
-        if (event.key === "Escape") close();
+        if (event.key === "Escape") onclose();
     }
-
-    onMount(() => {
-        window.addEventListener("keydown", onKeydown);
-        return () => window.removeEventListener("keydown", onKeydown);
-    });
 </script>
 
 {#if open}
-    <div class="backdrop" on:click={onBackdropClick}>
-        <div class="modal" on:click|stopPropagation>
-            <button class="close" on:click={close}>×</button>
-
-            <!-- Modal content -->
-            <slot />
+    <div class="backdrop" onclick={onBackdropClick}>
+        <div class="modal" onclick={(e) => e.stopPropagation()}>
+            <button class="close" onclick={onclose}>×</button>
+            {@render children()}
         </div>
     </div>
 {/if}
+
+<svelte:window onkeydown={onKeydown} />
 
 <style>
     .backdrop {

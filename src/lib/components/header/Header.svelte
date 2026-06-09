@@ -52,8 +52,7 @@
                 <Menu>
                     <ul class="submenu">
                         <li>
-                            <FilePicker action={tryOpenKeyFile}>Open</FilePicker
-                            >
+                            <FilePicker action={tryOpenKeyFile}>Open</FilePicker>
                         </li>
                         <li>
                             <button onclick={() => saveProof()}>Save</button>
@@ -106,26 +105,6 @@
         background-color: transparent;
         border: none;
         cursor: pointer;
-    }
-
-    .submenu {
-        display: flex;
-        align-items: flex-start;
-        flex-direction: column;
-        padding: 0;
-        background-color: var(--c-panel-2);
-        border: 1px solid var(--c-border);
-    }
-
-    .top-menu {
-        display: flex;
-        list-style-type: none;
-        margin: 0;
-        padding: 0;
-    }
-
-    .top-menu li {
-        display: inline-block;
     }
 
     .submenu {

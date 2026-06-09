@@ -6,21 +6,11 @@
     import GoalsPanel from "$lib/main/GoalsPanel.svelte";
     import Sequent from "$lib/main/Sequent.svelte";
     import Panel from "$lib/main/Panel.svelte";
-    import type { ProofId, NodeId } from "../lib/api";
+    import type { AppState } from "$lib/AppState.svelte";
     import Modal from "$lib/Modal.svelte";
 
     import { ReactiveSignal } from "$lib/reactive";
     import AutoProofButton from "$lib/AutoProofButton.svelte";
-
-    type AppState = {
-        client: Client;
-        // Current proof state (key file state).
-        proof: ProofId | null;
-        // Currently selected node in the proof tree.
-        active_node: NodeId | null;
-        // Subscriber called whenever the proof tree changes.
-        proofTreeChanged: ReactiveSignal;
-    };
 
     let appState: AppState = $state({
         client: new Client(),
@@ -42,7 +32,7 @@
     </div>
 
     {#if errorState}
-        <Modal open={true} on:close={() => (errorState = null)}>
+        <Modal open={true} onclose={() => (errorState = null)}>
             <h2>Error</h2>
             <pre class="error-state-pre">
 <code>{errorState}</code>
