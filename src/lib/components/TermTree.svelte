@@ -228,17 +228,17 @@
     .tree {
         padding: 10px;
         border-radius: 6px;
-        height: 100%;
-        overflow-x: hidden;
-        overflow-y: auto;
-        word-wrap: break-word;
-        overflow-wrap: break-word;
+        /* No overflow management here — .sequent-content (overflow: auto) handles
+           scrolling.  Clipping or forced wrapping here caused characters from long
+           server-formatted lines to appear on the wrong visual line. */
     }
 
     .tree button {
         display: inline;
-        white-space: pre-wrap;
-        word-break: break-word;
+        /* Must match the <pre> ancestor so server-formatted line breaks are the
+           ONLY breaks.  pre-wrap (the old value) allowed additional wrapping at the
+           container edge, shifting closing braces and other tokens up a line. */
+        white-space: pre;
         background: none;
         border: none;
         padding: 0;

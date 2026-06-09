@@ -11,9 +11,11 @@
         onTabClose: (tabId: string) => void;
         onColumnClose: () => void;
         onActivate: (tabId: string) => void;
+        /** Inline style forwarded to the root element (used for flex-basis sizing). */
+        style?: string;
     };
 
-    let { column, appState, showClose, onTabClose, onColumnClose, onActivate }: Props = $props();
+    let { column, appState, showClose, onTabClose, onColumnClose, onActivate, style = '' }: Props = $props();
 
     const activeTab = $derived(
         column.tabs.find((t) => t.id === column.activeTabId) ?? column.tabs[0],
@@ -26,7 +28,7 @@
     const canCloseTabs = $derived(column.tabs.length > 1 || showClose);
 </script>
 
-<div class="sequent-pane">
+<div class="sequent-pane" {style}>
     <!-- ── Tab bar ── -->
     <div class="tab-bar">
         {#each column.tabs as tab (tab.id)}

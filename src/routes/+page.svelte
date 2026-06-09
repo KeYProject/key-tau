@@ -10,6 +10,7 @@
     import AutoProofButton from "$lib/AutoProofButton.svelte";
     import PreferencesDialog from "$lib/components/PreferencesDialog.svelte";
     import SequentPane from "$lib/components/SequentPane.svelte";
+    import ResizeHandle from "$lib/components/ResizeHandle.svelte";
     import type { AppState } from "$lib/AppState.svelte";
     import { ReactiveSignal } from "$lib/reactive";
     import { preferences, effectiveFont } from "$lib/preferences";
@@ -31,6 +32,7 @@
 
     // ── Sequent tab / column state ────────────────────────────────────────────
     let sequentColumns = $state<SequentColumn[]>(makeDefaultColumns());
+    let sequentAreaEl: HTMLDivElement | null = $state(null);
 
     function openInTab(nodeId: NodeId, label: string) {
         // Add a new pinned tab to the first column and make it active.
@@ -41,14 +43,38 @@
     }
 
     function openInSplit(nodeId: NodeId, label: string) {
-        // Add a new column with a single pinned tab.
+        // Split the last column's flex in half and give half to the new column.
         const newTab: SequentTab = { id: `tab-${Date.now()}`, nodeId, label };
+        const lastCol = sequentColumns[sequentColumns.length - 1];
+        const sharedFlex = lastCol.flex / 2;
+        lastCol.flex = sharedFlex;
         const newCol: SequentColumn = {
             id: `col-${Date.now()}`,
             tabs: [newTab],
             activeTabId: newTab.id,
+            flex: sharedFlex,
         };
         sequentColumns.push(newCol);
+    }
+
+    function resizeColumns(leftIdx: number, deltaX: number) {
+        if (!sequentAreaEl || deltaX === 0) return;
+        const containerWidth = sequentAreaEl.clientWidth;
+        if (containerWidth === 0) return;
+
+        const totalFlex = sequentColumns.reduce((s, c) => s + c.flex, 0);
+        const deltaFlex = (deltaX / containerWidth) * totalFlex;
+
+        const left = sequentColumns[leftIdx];
+        const right = sequentColumns[leftIdx + 1];
+        if (!left || !right) return;
+
+        // Enforce a minimum of ~10% of equal share so columns don't collapse to 0.
+        const minFlex = totalFlex / sequentColumns.length * 0.1;
+        const combined = left.flex + right.flex;
+
+        left.flex = Math.max(minFlex, Math.min(left.flex + deltaFlex, combined - minFlex));
+        right.flex = combined - left.flex;
     }
 
     function closeTab(colId: string, tabId: string) {
@@ -161,8 +187,12 @@
         <div
             class="pane pane-sequent-area"
             style="--pane-font-size: {sequentFont.size}px; --pane-font-family: {sequentFont.family};"
+            bind:this={sequentAreaEl}
         >
-            {#each sequentColumns as col (col.id)}
+            {#each sequentColumns as col, i (col.id)}
+                {#if i > 0}
+                    <ResizeHandle onDrag={(dx) => resizeColumns(i - 1, dx)} />
+                {/if}
                 <SequentPane
                     column={col}
                     {appState}
@@ -170,6 +200,7 @@
                     onTabClose={(tabId) => closeTab(col.id, tabId)}
                     onColumnClose={() => closeColumn(col.id)}
                     onActivate={(tabId) => setActiveTab(col.id, tabId)}
+                    style="flex: {col.flex} 1 0; min-width: 150px;"
                 />
             {/each}
         </div>
@@ -221,7 +252,7 @@
     }
 
     .pane-tree         { flex: 2; }
-    .pane-sequent-area { flex: 7; display: flex; gap: 8px; }
+    .pane-sequent-area { flex: 7; display: flex; gap: 0; }
     .pane-goals        { flex: 2; }
 
     .error-pre {

@@ -15,9 +15,6 @@
         sequent: string | null;
         taclet: string | null;
         error: string | null;
-        pruning: boolean;
-        pruneError: string | null;
-        pruneSuccess: boolean;
     };
 
     let state = $state<State>({
@@ -25,9 +22,6 @@
         sequent: null,
         taclet: null,
         error: null,
-        pruning: false,
-        pruneError: null,
-        pruneSuccess: false,
     });
 
     $effect(() => {
@@ -59,22 +53,6 @@
             });
     });
 
-    async function pruneTo(node: NodeId) {
-        state.pruning = true;
-        state.pruneError = null;
-        state.pruneSuccess = false;
-
-        try {
-            await appState.client.proofPruneTo(node);
-            state.pruneSuccess = true;
-        } catch (err: any) {
-            state.pruneError = err.toString();
-        } finally {
-            state.pruning = false;
-        }
-
-        appState.proofTreeChanged.notify();
-    }
 </script>
 
 {#if nodeName?.toLowerCase() === "closed goal"}
@@ -104,24 +82,6 @@
 
         {#if state.taclet != null}
             <div class="ctx-mono">{state.taclet}</div>
-        {/if}
-
-        <button
-            class="ctx-prune-btn"
-            disabled={state.pruning || state.pruneSuccess}
-            onclick={() => nodeId && pruneTo(nodeId)}
-        >
-            {#if state.pruning}
-                Pruning…
-            {:else if state.pruneSuccess}
-                ✓ Pruned
-            {:else}
-                ✂ Prune to here
-            {/if}
-        </button>
-
-        {#if state.pruneError}
-            <div class="ctx-mono error">{state.pruneError}</div>
         {/if}
     </div>
 {/if}
@@ -196,30 +156,4 @@
         background: rgba(255, 120, 120, 0.1);
     }
 
-    .ctx-prune-btn {
-        width: 100%;
-        padding: 8px 12px;
-        border-radius: 8px;
-        border: 1px solid rgba(255, 160, 80, 0.4);
-        background: rgba(255, 160, 80, 0.1);
-        color: rgba(255, 180, 100, 0.95);
-        font-size: 13px;
-        font-weight: 650;
-        cursor: pointer;
-        transition:
-            background 120ms ease,
-            border-color 120ms ease,
-            opacity 120ms ease;
-        text-align: center;
-    }
-
-    .ctx-prune-btn:hover:not(:disabled) {
-        background: rgba(255, 160, 80, 0.2);
-        border-color: rgba(255, 160, 80, 0.7);
-    }
-
-    .ctx-prune-btn:disabled {
-        cursor: default;
-        opacity: 0.65;
-    }
 </style>
