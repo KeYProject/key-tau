@@ -138,8 +138,10 @@
     type Header   = { kind: 'header'; label: string };
     /** Separator line */
     type Sep      = { kind: 'sep' };
+    /** Copy-term entry */
+    type CopyItem = { kind: 'copy' };
 
-    type MenuItem = LeafItem | SubItem | Header | Sep;
+    type MenuItem = LeafItem | SubItem | Header | Sep | CopyItem;
 
     /** Rules shown directly in the popup before overflowing into a submenu. */
     const FLAT_THRESHOLD = 8;
@@ -193,6 +195,8 @@
         open: boolean;
         x: number;
         y: number;
+        /** Index of the clicked span piece (for "Copy term"). */
+        clickedIndex: number;
         actions: Actions;
     };
 
@@ -200,8 +204,39 @@
         open: false,
         x: 0,
         y: 0,
+        clickedIndex: -1,
         actions: { taclets: [], macros: [], other: [] },
     });
+
+    /**
+     * Text of the term the clicked piece belongs to — the same region the hover
+     * highlight marks: for a gap piece this is the whole enclosing term, for a
+     * childless term it is just that term.
+     */
+    function clickedTermText(): string {
+        const idx = contextMenuState.clickedIndex;
+        if (idx < 0 || idx >= spans.length) return "";
+        const group = spans[idx].spans.length > 0 ? spans[idx].spans : [idx];
+        return [...group].sort((a, b) => a - b).map((i) => spans[i].content).join("");
+    }
+
+    async function copyTerm() {
+        const text = clickedTermText();
+        contextMenuState.open = false;
+        if (!text) return;
+        try {
+            await navigator.clipboard.writeText(text);
+        } catch {
+            const ta = document.createElement("textarea");
+            ta.value = text;
+            ta.style.position = "fixed";
+            ta.style.opacity = "0";
+            document.body.appendChild(ta);
+            ta.select();
+            document.execCommand("copy");
+            ta.remove();
+        }
+    }
 
     /** Build the final list of MenuItems to render. */
     const menuItems = $derived.by((): MenuItem[] => {
@@ -209,10 +244,14 @@
         const total = taclets.length + macros.length + other.length;
 
         if (total === 0) {
-            return [{ kind: 'item', label: 'No rules applicable', action: null as any }];
+            return [
+                { kind: 'copy' },
+                { kind: 'sep' },
+                { kind: 'item', label: 'No rules applicable', action: null as any },
+            ];
         }
 
-        const items: MenuItem[] = [];
+        const items: MenuItem[] = [{ kind: 'copy' }];
 
         function addSection(label: string, actions: TermActionDesc[]) {
             if (actions.length === 0) return;
@@ -232,8 +271,18 @@
     });
 
     function onClick(event: MouseEvent, index: number) {
-        // Closed leaves have no applicable rules; don't bother the server.
-        if (nodeStatus === "closed") return;
+        // Closed leaves have no applicable rules; don't bother the server,
+        // but still offer the menu so "Copy term" remains available.
+        if (nodeStatus === "closed") {
+            contextMenuState = {
+                open: true,
+                x: event.pageX,
+                y: event.pageY,
+                clickedIndex: index,
+                actions: { taclets: [], macros: [], other: [] },
+            };
+            return;
+        }
 
         const textStart = spans[index].textStart;
         console.debug(
@@ -250,6 +299,7 @@
                     open: true,
                     x: event.pageX,
                     y: event.pageY,
+                    clickedIndex: index,
                     actions: {
                         taclets: isInner ? [] : actions.filter((a) => a.kind === TermActionKind.Taclet),
                         macros:  actions.filter((a) => a.kind === TermActionKind.Macro),
@@ -276,8 +326,14 @@
 
 <div class="tree" bind:this={treeEl}>
     {#each spans as span, index}
-        <button
-            type="button"
+        <!-- A real inline <span> (not <button>): buttons are atomic inline boxes
+             and cannot flow multi-line content (e.g. program blocks inside
+             modalities), which scrambled the printed layout. -->
+        <!-- svelte-ignore a11y_click_events_have_key_events -->
+        <span
+            class="piece"
+            role="button"
+            tabindex="0"
             onmouseover={() => (hoveredElement = index)}
             onfocus={() => (hoveredElement = index)}
             onmouseout={() => { if (hoveredElement === index) hoveredElement = null; }}
@@ -287,7 +343,7 @@
             class:span-match={isMatchSpan(index)}
             class:span-match-current={isCurrentMatch(index)}
             class:no-action={nodeStatus === "closed"}
-        >{span.content}</button>
+        >{span.content}</span>
     {/each}
 
     <ContextMenu
@@ -297,7 +353,13 @@
         positionY={contextMenuState.y}
     >
         {#each menuItems as item}
-            {#if item.kind === 'sep'}
+            {#if item.kind === 'copy'}
+                <button class="menu-item" onclick={copyTerm}>
+                    <span>Copy term</span>
+                    <span class="menu-hint">⧉</span>
+                </button>
+
+            {:else if item.kind === 'sep'}
                 <div class="menu-sep" role="separator"></div>
 
             {:else if item.kind === 'header'}
@@ -343,36 +405,35 @@
         border-radius: 6px;
     }
 
-    /* Direct children only: the context menu (with its own buttons) is also
-       rendered inside .tree and must not inherit the inline span styling. */
-    .tree > button {
+    /* Plain inline spans: text (incl. embedded newlines from the layouter)
+       flows exactly as the LogicPrinter produced it. */
+    .piece {
         display: inline;
         white-space: pre;
-        background: none;
-        border: none;
-        padding: 0;
-        margin: 0;
-        color: inherit;
-        font: inherit;
         cursor: pointer;
         border-radius: 2px;
     }
 
+    .piece:focus-visible {
+        outline: 1px solid var(--c-active-outline, #4a7fd4);
+        outline-offset: 1px;
+    }
+
     /* Closed-leaf nodes have no applicable rules — don't imply interactivity. */
-    .tree > button.no-action {
+    .piece.no-action {
         cursor: default;
     }
 
-    .tree > button.span-hover {
+    .piece.span-hover {
         background-color: var(--c-span-hover);
     }
 
-    .tree > button.span-match {
+    .piece.span-match {
         background-color: rgba(255, 200, 0, 0.25);
         border-radius: 2px;
     }
 
-    .tree > button.span-match-current {
+    .piece.span-match-current {
         background-color: rgba(255, 160, 0, 0.55);
         border-radius: 2px;
         outline: 1px solid rgba(255, 160, 0, 0.8);
@@ -449,6 +510,13 @@
         font-size: 9px;
         opacity: 0.7;
         flex-shrink: 0;
+    }
+
+    .menu-hint {
+        font-size: 11px;
+        opacity: 0.5;
+        flex-shrink: 0;
+        margin-left: 12px;
     }
 
     .menu-submenu {
