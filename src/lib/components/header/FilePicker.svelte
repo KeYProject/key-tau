@@ -1,52 +1,48 @@
 <script lang="ts">
     import { open } from "@tauri-apps/plugin-dialog";
+    import type { Snippet } from "svelte";
 
-    let { action, children } = $props();
+    type Props = {
+        action: (path: string) => void;
+        children: Snippet;
+    };
+
+    let { action, children }: Props = $props();
 
     async function openPicker() {
         const path = await open({
             multiple: false,
             directory: false,
             filters: [
-                {
-                    name: ".key, .proof, .sol",
-                    extensions: ["key", "proof", "sol"],
-                },
-                // This filter allows any file with any extension to
-                // be selected.
-                {
-                    name: "All Files",
-                    extensions: ["*"],
-                },
+                { name: "Key files", extensions: ["key", "proof", "sol"] },
+                { name: "All Files", extensions: ["*"] },
             ],
         });
 
-        // path is null if the user aborted.
-        if (path == null) {
-            return;
-        }
-
-        action(path);
+        if (path != null) action(path);
     }
 </script>
 
-<button class="btn" onclick={openPicker}>{@render children?.()}</button>
+<button class="btn" onclick={openPicker}>{@render children()}</button>
 
 <style>
-    /* FIXME: This currently is a clone of the button style in
-`Header.svelte` which we need to style the local button.
-It would be better if the caller can decide on the style instead. */
-
     .btn {
-        box-shadow: none;
-        padding: 7px;
+        width: 100%;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 5px 14px;
+        background: transparent;
         border: none;
+        color: var(--c-text);
+        font-size: 13px;
         cursor: pointer;
-        background-color: transparent;
+        text-align: left;
         border-radius: 0;
+        box-shadow: none;
     }
 
     .btn:hover {
-        background-color: var(--c-hover-bg);
+        background: var(--c-hover-bg);
     }
 </style>

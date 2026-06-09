@@ -1,15 +1,14 @@
 :root {
   color-scheme: dark;
 
-  /* ===== Font Scaling ===== */
   --font-scale: 1;
-  --base-font-size: 16px;
+  --base-font-size: 14px;
 
   --c-bg: #141414;
   --c-panel: #252525;
   --c-panel-2: #1f1f1f;
 
-  --c-text: #ffffff;
+  --c-text: #e8e8e8;
   --c-border: rgba(255, 255, 255, 0.08);
   --c-border-hover: rgba(255, 255, 255, 0.22);
 
@@ -22,8 +21,7 @@
   --c-hover-bg: #2b2b2b;
   --c-span-hover: gray;
 
-  --c-main-background: #1e1e1e;
-
+  --c-main-background: #1a1a1a;
   --c-main: black;
   --c-main-inverse: white;
 }
@@ -31,12 +29,12 @@
 :root[data-theme="light"] {
   color-scheme: light;
 
-  --c-bg: #f5f6f8;
+  --c-bg: #f0f2f5;
   --c-panel: #ffffff;
-  --c-panel-2: #ffffff;
+  --c-panel-2: #f8f9fa;
 
-  --c-text: #111111;
-  --c-border: rgba(0, 0, 0, 0.10);
+  --c-text: #1a1a1a;
+  --c-border: rgba(0, 0, 0, 0.09);
   --c-border-hover: rgba(0, 0, 0, 0.20);
 
   --c-node: #f2f2f2;
@@ -45,28 +43,30 @@
   --c-node-unknown: #e8e8e8;
 
   --c-active-outline: rgba(34, 139, 34, 0.8);
-  --c-hover-bg: #ededed;
+  --c-hover-bg: #eceef1;
   --c-span-hover: #cfcfcf;
 
-  --c-main-background: #ffffff;
-
+  --c-main-background: #f0f2f5;
   --c-main: white;
   --c-main-inverse: black;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
 }
 
 body {
   margin: 0;
   background: var(--c-bg);
   color: var(--c-text);
+  font-family: system-ui, -apple-system, sans-serif;
   font-size: calc(var(--base-font-size) * var(--font-scale));
+  line-height: 1.5;
 }
 
-/*
-  This should be unnecessary since this is already derived from the body rule,
-  however it seems the default "User Agent Stylesheet" rule has higher priority
-  than the body rule.
-  We need to duplicate this rule in order for buttons to have the correct size.
- */
 button {
-  font-size: calc(var(--base-font-size) * var(--font-scale));
+  font-family: inherit;
+  font-size: inherit;
 }

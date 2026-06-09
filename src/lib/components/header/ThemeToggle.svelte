@@ -10,30 +10,8 @@
         localStorage.setItem("theme", t);
     }
 
-    function toggle() {
+    export function toggle() {
         applyTheme(theme === "dark" ? "light" : "dark");
-    }
-
-    const FONT_KEY = "keyui.fontScale";
-    let fontScale: number = $state(1);
-
-    function applyFontScale(scale: number) {
-        document.documentElement.style.setProperty(
-            "--font-scale",
-            String(scale),
-        );
-    }
-
-    function saveFontScale(scale: number) {
-        fontScale = scale;
-        localStorage.setItem(FONT_KEY, String(scale));
-        applyFontScale(scale);
-    }
-
-    function loadFontScale(): number {
-        const raw = localStorage.getItem(FONT_KEY);
-        const n = raw ? Number(raw) : 1;
-        return Number.isFinite(n) ? n : 1;
     }
 
     onMount(() => {
@@ -41,64 +19,35 @@
         if (saved === "dark" || saved === "light") {
             applyTheme(saved);
         } else {
-            const prefersLight = window.matchMedia(
-                "(prefers-color-scheme: light)",
-            ).matches;
-            applyTheme(prefersLight ? "light" : "dark");
+            applyTheme(window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
         }
-
-        fontScale = loadFontScale();
-        applyFontScale(fontScale);
     });
 </script>
 
-<div class="settings-wrapper">
-    <button onclick={toggle} class="theme-btn">
-        {theme === "dark" ? "Light" : "Dark"}
-    </button>
-
-    <div class="font-slider">
-        <label>
-            Font size
-            <input
-                type="range"
-                min="0.8"
-                max="1.6"
-                step="0.05"
-                bind:value={fontScale}
-                oninput={() => saveFontScale(fontScale)}
-            />
-            <span>{Math.round(fontScale * 100)}%</span>
-        </label>
-    </div>
-</div>
+<button onclick={toggle} class="theme-btn" title="Toggle theme">
+    {theme === "dark" ? "☀" : "☾"}
+</button>
 
 <style>
-    .settings-wrapper {
-        display: flex;
-    }
-
     .theme-btn {
+        width: 30px;
+        height: 30px;
+        padding: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
         border: 1px solid var(--c-border);
-        background: var(--c-panel);
+        background: transparent;
         color: var(--c-text);
-        padding: 6px 10px;
-        border-radius: 8px;
+        border-radius: 6px;
         cursor: pointer;
+        font-size: 14px;
+        opacity: 0.7;
     }
 
     .theme-btn:hover {
+        opacity: 1;
         border-color: var(--c-border-hover);
-    }
-
-    .font-slider {
-        display: flex;
-        align-items: center;
-        gap: 8px;
-        color: var(--c-text);
-    }
-
-    .font-slider input {
-        cursor: pointer;
+        background: var(--c-hover-bg);
     }
 </style>
