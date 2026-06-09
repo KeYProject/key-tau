@@ -1,71 +1,46 @@
 <script lang="ts">
-    import type { ProofId, TreeNodeDesc, NodeId } from "$lib/api";
+    import type { NodeDesc, NodeId } from "$lib/api";
 
     let { appState } = $props();
 
-    let openGoals = $state<TreeNodeDesc[]>([]);
-    let loading = $state(false);
+    // Open goals as a flat list of NodeDesc entries.
+    let openGoals = $state<NodeDesc[]>([]);
+    let loading   = $state(false);
 
-    // Rerun when proof tree changes (load, auto proof, etc.)
+    // Rerun whenever the proof tree changes (rule applied, auto-proof, etc.).
     const proofTreeWaker = appState.proofTreeChanged.subscribe();
 
-    async function collectOpenGoalNodesFromTree(
-        client: any,
-        proof: ProofId,
-    ): Promise<TreeNodeDesc[]> {
-        const result: TreeNodeDesc[] = [];
-
-        const root: TreeNodeDesc = await client.proofTreeRoot(proof);
-
-        // BFS/DFS over the proof tree using proofTree/children
-        const stack: TreeNodeDesc[] = [root];
-        const visited = new Set<string>();
-
-        while (stack.length > 0) {
-            const node = stack.pop()!;
-            const key = node.id.nodeId;
-            if (visited.has(key)) continue;
-            visited.add(key);
-
-            const name = node.name.toLowerCase();
-            if (name.includes("open goal")) {
-                result.push(node);
-            }
-
-            // fetch children and continue
-            const children = await client.proofTreeChildren(proof, node.id);
-            for (const c of children) stack.push(c);
-        }
-
-        return result;
+    /**
+     * Collect all leaf nodes from the NodeDesc tree returned by proofGoals.
+     * When called with onlyOpened=true the server already filters to open goals,
+     * so leaves of the returned tree are the actual open proof goals.
+     */
+    function collectLeaves(node: NodeDesc): NodeDesc[] {
+        if (node.children.length === 0) return [node];
+        return node.children.flatMap(collectLeaves);
     }
 
     async function reload() {
-        if (!appState.proof) {
-            openGoals = [];
-            return;
-        }
-
+        if (!appState.proof) { openGoals = []; return; }
         loading = true;
         try {
-            openGoals = await collectOpenGoalNodesFromTree(
-                appState.client,
-                appState.proof,
-            );
+            // One server call returns the full goal tree with inline children.
+            const root = await appState.client.proofGoals(appState.proof, true, false);
+            openGoals = collectLeaves(root);
         } catch (err) {
-            console.error(err);
+            console.error('GoalsPanel: failed to load goals', err);
+            openGoals = [];
         } finally {
             loading = false;
         }
     }
 
     $effect(() => {
-        $proofTreeWaker; // track signal
+        $proofTreeWaker; // rerun when proof tree changes
         reload();
     });
 
-    function selectNode(id: NodeId) {
-        // clicking an open goal selects it in the app
+    function selectGoal(id: NodeId) {
         appState.active_node = id;
     }
 </script>
@@ -73,18 +48,19 @@
 <h3>Goals</h3>
 
 {#if loading}
-    <div>Loading…</div>
+    <div class="loading">Loading…</div>
 {:else}
-    <div>Open goals: {openGoals.length}</div>
+    <div class="summary">Open goals: {openGoals.length}</div>
 
     {#if openGoals.length === 0}
         <div class="empty">No open goals found.</div>
     {:else}
-        <ul>
+        <ul class="goal-list">
             {#each openGoals as g}
-                <li class="goal">
-                    <button onclick={() => selectNode(g.id)}>
-                        {g.id.nodeId}: {g.name}
+                <li>
+                    <button class="goal-btn" onclick={() => selectGoal(g.nodeId)}>
+                        <span class="goal-id">{g.nodeId.nodeId}</span>
+                        {g.description || g.branchLabel || 'Open Goal'}
                     </button>
                 </li>
             {/each}
@@ -93,23 +69,64 @@
 {/if}
 
 <style>
-    .goal {
-        margin: 4px 0;
-        word-break: break-word;
-        cursor: pointer;
+    h3 {
+        margin: 0 0 8px;
+        font-size: 1em;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.4px;
+        opacity: 0.7;
     }
 
-    .goal:hover {
-        text-decoration: underline;
+    .summary {
+        font-size: 0.85em;
+        opacity: 0.5;
+        margin-bottom: 6px;
     }
 
-    .goal > button {
-        cursor: pointer;
-    }
-
-    .empty {
-        opacity: 0.8;
+    .loading, .empty {
+        font-size: 0.9em;
+        opacity: 0.5;
         font-style: italic;
-        margin-top: 6px;
+        margin-top: 8px;
+    }
+
+    .goal-list {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+    }
+
+    .goal-btn {
+        display: flex;
+        align-items: baseline;
+        gap: 6px;
+        width: 100%;
+        padding: 4px 6px;
+        background: transparent;
+        border: none;
+        border-radius: 4px;
+        color: var(--c-text);
+        font: inherit;
+        font-size: 0.88em;
+        text-align: left;
+        cursor: pointer;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    .goal-btn:hover {
+        background: var(--c-hover-bg);
+    }
+
+    .goal-id {
+        font-variant-numeric: tabular-nums;
+        opacity: 0.35;
+        font-size: 0.85em;
+        flex-shrink: 0;
     }
 </style>

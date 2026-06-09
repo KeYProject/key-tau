@@ -1,42 +1,48 @@
 <script lang="ts">
+    import { tick } from 'svelte';
+
     type Props = {
         onClose: () => void;
         children: any;
-        open: any;
+        open: boolean;
         positionX: number;
         positionY: number;
     };
 
     const { onClose, children, open, positionX, positionY }: Props = $props();
 
-    function onKeyDown(event: KeyboardEvent) {
-        if (event.key == "Escape") {
-            onClose();
-        }
-    }
-
-    // Clamp the menu so it stays within the viewport.
     let menuEl: HTMLDivElement | null = $state(null);
-    let left = $state(positionX);
-    let top  = $state(positionY);
+    let top  = $state(0);
+    let left = $state(0);
 
+    // Every time the menu opens (or the requested position changes) reset to the
+    // click coordinates, then nudge inward if the rendered box would overflow the viewport.
     $effect(() => {
-        if (!menuEl || !open) return;
-        const rect = menuEl.getBoundingClientRect();
-        const vw = window.innerWidth;
-        const vh = window.innerHeight;
-        left = rect.right  > vw ? positionX - rect.width  : positionX;
-        top  = rect.bottom > vh ? positionY - rect.height : positionY;
+        if (!open) return;
+        const x = positionX;
+        const y = positionY;
+        top  = y;
+        left = x;
+        tick().then(() => {
+            if (!menuEl) return;
+            const r = menuEl.getBoundingClientRect();
+            if (r.right  > window.innerWidth)  left = x - r.width;
+            if (r.bottom > window.innerHeight) top  = y - r.height;
+        });
     });
+
+    function onKeyDown(e: KeyboardEvent) {
+        if (e.key === 'Escape') onClose();
+    }
 </script>
 
 {#if open}
     <!-- svelte-ignore a11y_click_events_have_key_events -->
     <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div class="ctx-backdrop" onclick={() => onClose()}>
+    <div class="ctx-backdrop" onclick={onClose}>
         <div
             class="ctx-menu"
-            style="top: {top}px; left: {left}px;"
+            style="top:{top}px; left:{left}px;"
             bind:this={menuEl}
             onclick={(e) => e.stopPropagation()}
         >
@@ -59,7 +65,7 @@
         background: var(--c-panel-2, #2a2a2a);
         border: 1px solid var(--c-border, #444);
         border-radius: 6px;
-        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+        box-shadow: 0 8px 24px rgba(0,0,0,0.45);
         z-index: 1000;
         min-width: 180px;
         max-width: 340px;

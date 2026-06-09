@@ -33,14 +33,15 @@
         startIndex: number,
         textStart: number,
     ): Span[] {
-        if (!terms) return [];
-        terms.sort((a, b) => a.start - b.start);
+        if (!terms || terms.length === 0) return [{ content: seq, spans: [], textStart }];
+        // Sort a copy — the original may be a Svelte 5 reactive proxy that we must not mutate.
+        const sorted = [...terms].sort((a, b) => a.start - b.start);
 
         let output: Span[] = [];
         let outerSpans: number[] = [];
         let pos = 0;
 
-        for (const term of terms) {
+        for (const term of sorted) {
             if (pos !== term.start) {
                 outerSpans.push(output.length);
                 output.push({

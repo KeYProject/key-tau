@@ -54,8 +54,8 @@
                 min="0.7"
                 max="1.8"
                 step="0.05"
-                bind:value={fontScale}
-                oninput={() => setFontScale(fontScale)}
+                value={fontScale}
+                oninput={(e) => setFontScale(Number((e.target as HTMLInputElement).value))}
                 title="Zoom"
             />
         </div>
