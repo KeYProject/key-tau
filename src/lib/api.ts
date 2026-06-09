@@ -2,8 +2,8 @@ import { invoke } from "@tauri-apps/api/core";
 import {
     type BackendFlavor,
     type BackendCapabilities,
-    BACKEND_CAPABILITIES,
-} from "./backend";
+    getBackend,
+} from "./backends/registry";
 
 export type ConnectionConfig =
     | { type: "local" }
@@ -26,7 +26,7 @@ export class Client {
 
     /** Capability flags for the currently configured backend. */
     public get capabilities(): BackendCapabilities {
-        return BACKEND_CAPABILITIES[this._flavor];
+        return getBackend(this._flavor).capabilities;
     }
 
     /**

@@ -1,86 +1,58 @@
 <script lang="ts">
     import Modal from "$lib/Modal.svelte";
-    import { preferences, FONT_FAMILIES, type Preferences } from "$lib/preferences";
+    import { preferences } from "$lib/preferences";
     import type { ConnectionConfig } from "$lib/api";
-    import {
-        type BackendFlavor,
-        BACKEND_LABELS,
-        BACKEND_DESCRIPTIONS,
-    } from "$lib/backend";
+    import { PREF_SECTIONS } from "./preferences/registry";
 
     type Props = {
         open: boolean;
-        /** Called only when the saved connection config differs from the previous one. */
+        /** Called when the saved connection config changes so the app can reconnect. */
         onApply: (config: ConnectionConfig) => void;
         onClose: () => void;
     };
 
     let { open, onApply, onClose }: Props = $props();
 
-    type Tab = "server" | "fonts";
-    let activeTab = $state<Tab>("server");
+    // ── Per-section draft state ────────────────────────────────────────────
+    // Each section's draft is stored under its id. Sections mutate their slice
+    // directly (Svelte 5 deep proxies propagate the changes back here).
 
-    // ── Backend flavor ────────────────────────────────────────────────────────
-    let draftFlavor = $state<BackendFlavor>("key-rust");
+    let drafts = $state<Record<string, any>>({});
+    let activeId = $state(PREF_SECTIONS[0].id);
 
-    const FLAVOR_OPTIONS: { value: BackendFlavor }[] = [
-        { value: "key-rust" },
-        { value: "key-java" },
-        { value: "keyther-solidity" },
-    ];
+    const activeSec = $derived(
+        PREF_SECTIONS.find((s) => s.id === activeId) ?? PREF_SECTIONS[0],
+    );
 
-    // ── Connection draft (flat — avoids discriminated-union binding issues) ──
-    let connType = $state<"local" | "tcp">("local");
-    let connHost = $state("localhost");
-    let connPort = $state(6789);
-
-    // ── Font draft (deep clone so Cancel leaves the store unchanged) ─────────
-    let draftFonts = $state<Preferences["fonts"]>(structuredClone($preferences.fonts));
-
-    // Re-sync draft whenever the dialog is opened.
+    // Re-initialise drafts whenever the dialog opens.
     $effect(() => {
         if (open) {
             const p = $preferences;
-            draftFlavor = p.flavor;
-            connType = p.connection.type;
-            if (p.connection.type === "tcp") {
-                connHost = p.connection.host;
-                connPort = p.connection.port;
-            } else {
-                connHost = "localhost";
-                connPort = 6789;
+            const d: Record<string, any> = {};
+            for (const sec of PREF_SECTIONS) {
+                d[sec.id] = sec.createDraft(p);
             }
-            draftFonts = structuredClone(p.fonts);
-            activeTab = "server";
+            drafts = d;
+            activeId = PREF_SECTIONS[0].id;
         }
     });
 
-    function buildConn(): ConnectionConfig {
-        if (connType === "tcp") {
-            return {
-                type: "tcp",
-                host: connHost.trim() || "localhost",
-                port: Number(connPort) || 6789,
-            };
-        }
-        return { type: "local" };
-    }
+    // ── Save ──────────────────────────────────────────────────────────────
 
     function save() {
         const prevConn = $preferences.connection;
-        const conn = buildConn();
-        preferences.set({ connection: conn, flavor: draftFlavor, fonts: draftFonts });
-        if (JSON.stringify(prevConn) !== JSON.stringify(conn)) {
-            onApply(conn);
+        // Apply every section's draft in order to build the new preferences.
+        let p = $preferences;
+        for (const sec of PREF_SECTIONS) {
+            p = sec.applyDraft(drafts[sec.id], p);
+        }
+        preferences.set(p);
+        // Notify the app only if the connection actually changed.
+        if (JSON.stringify(prevConn) !== JSON.stringify(p.connection)) {
+            onApply(p.connection);
         }
         onClose();
     }
-
-    const PANES = [
-        { key: "tree"    as const, label: "Proof Tree" },
-        { key: "sequent" as const, label: "Sequent"    },
-        { key: "goals"   as const, label: "Goals"      },
-    ];
 </script>
 
 <Modal {open} onclose={onClose} closeOnBackdrop={false}>
@@ -88,145 +60,25 @@
         <h2 class="pref-title">Preferences</h2>
 
         <div class="pref-body">
-            <!-- ── Sidebar ── -->
+            <!-- ── Sidebar: one button per registered section ── -->
             <nav class="sidebar">
-                <button
-                    class="tab"
-                    class:active={activeTab === "server"}
-                    onclick={() => (activeTab = "server")}
-                >
-                    <span class="icon">⇌</span> Server
-                </button>
-                <button
-                    class="tab"
-                    class:active={activeTab === "fonts"}
-                    onclick={() => (activeTab = "fonts")}
-                >
-                    <span class="icon">Aa</span> Fonts
-                </button>
+                {#each PREF_SECTIONS as sec}
+                    <button
+                        class="tab"
+                        class:active={activeId === sec.id}
+                        onclick={() => (activeId = sec.id)}
+                    >
+                        <span class="icon">{sec.icon}</span>
+                        {sec.label}
+                    </button>
+                {/each}
             </nav>
 
-            <!-- ── Content ── -->
+            <!-- ── Content: render the active section component ── -->
             <div class="content">
-
-                {#if activeTab === "server"}
-                    <!-- ── Server tab ── -->
-                    <h3 class="section-label">Backend Type</h3>
-                    <p class="hint">Choose which prover backend this UI will connect to.</p>
-
-                    <div class="options">
-                        {#each FLAVOR_OPTIONS as { value }}
-                            <label class="option">
-                                <input type="radio" name="flavor" {value} bind:group={draftFlavor} />
-                                <div class="opt-body">
-                                    <span class="opt-name">{BACKEND_LABELS[value]}</span>
-                                    <span class="opt-desc">{BACKEND_DESCRIPTIONS[value]}</span>
-                                </div>
-                            </label>
-                        {/each}
-                    </div>
-
-                    <h3 class="section-label" style="margin-top: 16px;">Server Connection</h3>
-
-                    <div class="options">
-                        <label class="option">
-                            <input type="radio" name="conn" value="local" bind:group={connType} />
-                            <div class="opt-body">
-                                <span class="opt-name">Local server</span>
-                                <span class="opt-desc">
-                                    Launch <code>api.jar</code> automatically and communicate via stdin/stdout.
-                                </span>
-                            </div>
-                        </label>
-                        <label class="option">
-                            <input type="radio" name="conn" value="tcp" bind:group={connType} />
-                            <div class="opt-body">
-                                <span class="opt-name">TCP server</span>
-                                <span class="opt-desc">
-                                    Connect to an already-running server (e.g. started with <code>--server PORT</code>).
-                                </span>
-                            </div>
-                        </label>
-                    </div>
-
-                    {#if connType === "tcp"}
-                        <div class="row">
-                            <div class="field">
-                                <label for="p-host">Host</label>
-                                <input
-                                    id="p-host" type="text" class="input"
-                                    bind:value={connHost} placeholder="localhost"
-                                    spellcheck="false"
-                                />
-                            </div>
-                            <div class="field narrow">
-                                <label for="p-port">Port</label>
-                                <input
-                                    id="p-port" type="number" class="input"
-                                    bind:value={connPort} min="1" max="65535" placeholder="6789"
-                                />
-                            </div>
-                        </div>
-                        <p class="hint">Start the server with: <code>java -jar api.jar --server {connPort}</code></p>
-                    {/if}
-
-                {:else}
-                    <!-- ── Fonts tab ── -->
-                    <h3 class="section-label">Global Font</h3>
-                    <p class="hint">Applies to all panes unless a pane has its own override.</p>
-                    <div class="row">
-                        <div class="field wide">
-                            <label for="gf-fam">Family</label>
-                            <select id="gf-fam" class="input" bind:value={draftFonts.global.family}>
-                                {#each FONT_FAMILIES as f}
-                                    <option value={f.value}>{f.label}</option>
-                                {/each}
-                            </select>
-                        </div>
-                        <div class="field narrow">
-                            <label for="gf-sz">Size (px)</label>
-                            <input
-                                id="gf-sz" type="number" class="input"
-                                bind:value={draftFonts.global.size} min="8" max="32" step="1"
-                            />
-                        </div>
-                    </div>
-
-                    <h3 class="section-label" style="margin-top: 20px;">Per-pane Overrides</h3>
-                    <p class="hint">Enable a pane to use a different font from the global setting.</p>
-
-                    <div class="pane-list">
-                        {#each PANES as { key, label }}
-                            {@const pf = draftFonts[key]}
-                            <div class="pane-card" class:on={pf.useOverride}>
-                                <label class="check-row">
-                                    <input type="checkbox" bind:checked={pf.useOverride} />
-                                    <span class="pane-name">{label}</span>
-                                    {#if !pf.useOverride}
-                                        <span class="using-global">using global</span>
-                                    {/if}
-                                </label>
-                                <div class="row" class:dim={!pf.useOverride}>
-                                    <div class="field wide">
-                                        <select class="input" bind:value={pf.font.family} disabled={!pf.useOverride}>
-                                            {#each FONT_FAMILIES as f}
-                                                <option value={f.value}>{f.label}</option>
-                                            {/each}
-                                        </select>
-                                    </div>
-                                    <div class="field narrow">
-                                        <input
-                                            type="number" class="input"
-                                            bind:value={pf.font.size} min="8" max="32" step="1"
-                                            disabled={!pf.useOverride}
-                                        />
-                                    </div>
-                                </div>
-                            </div>
-                        {/each}
-                    </div>
+                {#if drafts[activeId]}
+                    <svelte:component this={activeSec.component} draft={drafts[activeId]} />
                 {/if}
-
             </div>
         </div>
 
@@ -246,8 +98,7 @@
         margin: 0 0 14px;
         font-size: 15px;
         font-weight: 600;
-        /* leave room for Modal's built-in × close button */
-        padding-right: 28px;
+        padding-right: 28px; /* room for Modal's × button */
     }
 
     /* ── Layout ── */
@@ -287,8 +138,8 @@
         text-align: left;
     }
 
-    .tab:hover { opacity: 0.9; background: var(--c-hover-bg); }
-    .tab.active { opacity: 1; background: var(--c-hover-bg); font-weight: 500; }
+    .tab:hover  { opacity: 0.9; background: var(--c-hover-bg); }
+    .tab.active { opacity: 1;   background: var(--c-hover-bg); font-weight: 500; }
 
     .icon {
         display: inline-block;
@@ -302,8 +153,11 @@
         overflow-y: auto;
     }
 
-    /* ── Typography ── */
-    .section-label {
+    /* ── Shared utility classes injected into section components ─────────────
+       Sections use these class names without redefining them.  Adding a new
+       class here makes it available to every section automatically.         */
+
+    .content :global(.section-label) {
         margin: 0 0 8px;
         font-size: 11px;
         font-weight: 600;
@@ -312,22 +166,21 @@
         opacity: 0.45;
     }
 
-    .hint {
+    .content :global(.hint) {
         margin: 0 0 12px;
         font-size: 12px;
         opacity: 0.5;
         line-height: 1.4;
     }
 
-    /* ── Connection options ── */
-    .options {
+    .content :global(.options) {
         display: flex;
         flex-direction: column;
         gap: 7px;
         margin-bottom: 16px;
     }
 
-    .option {
+    .content :global(.option) {
         display: flex;
         align-items: flex-start;
         gap: 9px;
@@ -338,51 +191,50 @@
         transition: background 80ms;
     }
 
-    .option:has(input:checked) {
+    .content :global(.option:has(input:checked)) {
         border-color: var(--c-active-outline);
         background: rgba(80, 200, 120, 0.06);
     }
 
-    .option input[type="radio"] {
+    .content :global(.option input[type="radio"]) {
         margin-top: 3px;
         flex-shrink: 0;
         accent-color: var(--c-active-outline);
     }
 
-    .opt-body {
+    .content :global(.opt-body) {
         display: flex;
         flex-direction: column;
         gap: 2px;
     }
 
-    .opt-name  { font-size: 13px; font-weight: 500; }
-    .opt-desc  { font-size: 12px; opacity: 0.5; line-height: 1.35; }
+    .content :global(.opt-name) { font-size: 13px; font-weight: 500; }
+    .content :global(.opt-desc) { font-size: 12px; opacity: 0.5; line-height: 1.35; }
 
-    /* ── Form layout ── */
-    .row {
+    .content :global(.row) {
         display: flex;
         gap: 10px;
         margin-bottom: 10px;
         align-items: flex-end;
     }
 
-    .field {
+    .content :global(.field) {
         display: flex;
         flex-direction: column;
         gap: 4px;
         flex: 1;
     }
 
-    .field.wide   { flex: 2; }
-    .field.narrow { flex: 0 0 80px; }
+    .content :global(.field.wide)   { flex: 2; }
+    .content :global(.field.narrow) { flex: 0 0 80px; }
 
-    .field > label {
+    .content :global(.field > label) {
         font-size: 11px;
         opacity: 0.55;
         font-weight: 500;
     }
 
-    .input {
+    .content :global(.input) {
         padding: 5px 8px;
         background: var(--c-hover-bg);
         border: 1px solid var(--c-border);
@@ -394,52 +246,10 @@
         box-sizing: border-box;
     }
 
-    .input:focus { outline: none; border-color: var(--c-active-outline); }
-    .input:disabled { opacity: 0.35; cursor: not-allowed; }
+    .content :global(.input:focus)    { outline: none; border-color: var(--c-active-outline); }
+    .content :global(.input:disabled) { opacity: 0.35; cursor: not-allowed; }
 
-    /* ── Pane overrides ── */
-    .pane-list {
-        display: flex;
-        flex-direction: column;
-        gap: 8px;
-    }
-
-    .pane-card {
-        border: 1px solid var(--c-border);
-        border-radius: 6px;
-        padding: 10px 12px;
-        display: flex;
-        flex-direction: column;
-        gap: 8px;
-        transition: border-color 80ms;
-    }
-
-    .pane-card.on { border-color: var(--c-border-hover); }
-
-    .check-row {
-        display: flex;
-        align-items: center;
-        gap: 8px;
-        cursor: pointer;
-    }
-
-    .check-row input[type="checkbox"] {
-        flex-shrink: 0;
-        accent-color: var(--c-active-outline);
-    }
-
-    .pane-name { font-size: 13px; font-weight: 500; }
-
-    .using-global {
-        font-size: 11px;
-        opacity: 0.4;
-        font-style: italic;
-        margin-left: 2px;
-    }
-
-    .dim { opacity: 0.4; }
-
-    /* ── Footer actions ── */
+    /* ── Footer ── */
     .actions {
         display: flex;
         justify-content: flex-end;

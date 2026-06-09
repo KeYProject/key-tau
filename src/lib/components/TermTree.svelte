@@ -6,7 +6,6 @@
         type TermActionId,
         TermActionKind,
     } from "$lib/api";
-    import RuleList from "./sequent/RuleList.svelte";
     import ContextMenu from "./ContextMenu.svelte";
 
     type Match = { start: number; end: number };
@@ -19,6 +18,8 @@
     };
 
     let { appState, sequent, searchMatches = [], currentMatchIdx = 0 }: Props = $props();
+
+    // ── Term span expansion ───────────────────────────────────────────────────
 
     type Span = {
         content: string;
@@ -90,26 +91,6 @@
         return spans[hoveredElement].spans.includes(index);
     }
 
-    type Actions = {
-        taclets: TermActionDesc[];
-        macros: TermActionDesc[];
-        other: TermActionDesc[];
-    };
-
-    type ContextMenuState = {
-        open: boolean;
-        x: number;
-        y: number;
-        actions: Actions;
-    };
-
-    let contextMenuState = $state<ContextMenuState>({
-        open: false,
-        x: 0,
-        y: 0,
-        actions: { taclets: [], macros: [], other: [] },
-    });
-
     function spanOverlaps(span: Span, mStart: number, mEnd: number): boolean {
         return mStart < span.textStart + span.content.length && mEnd > span.textStart;
     }
@@ -135,15 +116,104 @@
         el?.scrollIntoView({ block: "nearest", behavior: "smooth" });
     });
 
+    // ── Menu data model ───────────────────────────────────────────────────────
+
+    /** A single clickable item */
+    type LeafItem = { kind: 'item'; label: string; action: TermActionId };
+    /** A folder that opens a submenu on hover */
+    type SubItem  = { kind: 'sub';  label: string; children: LeafItem[] };
+    /** A dimmed section header (non-clickable) */
+    type Header   = { kind: 'header'; label: string };
+    /** Separator line */
+    type Sep      = { kind: 'sep' };
+
+    type MenuItem = LeafItem | SubItem | Header | Sep;
+
+    const SUBMENU_THRESHOLD = 8;
+
     function actionName(action: TermActionDesc): string {
         if (action.displayName) return action.displayName;
         const afterColon = action.commandId.id.split(":")[1] ?? action.commandId.id;
         return afterColon.split(" ")[0];
     }
 
+    /**
+     * Split a sorted array of actions into chunks of at most SUBMENU_THRESHOLD,
+     * returning either a flat list of LeafItems or a list of SubItems whose
+     * labels reflect the alphabetic range of the chunk (e.g. "a … g").
+     */
+    function buildGroup(actions: TermActionDesc[]): (LeafItem | SubItem)[] {
+        if (actions.length === 0) return [];
+
+        const leaves: LeafItem[] = actions.map(a => ({
+            kind: 'item',
+            label: actionName(a),
+            action: a.commandId,
+        }));
+
+        if (leaves.length <= SUBMENU_THRESHOLD) return leaves;
+
+        // Split into chunks and name each by the first char of first/last entry.
+        const result: SubItem[] = [];
+        for (let i = 0; i < leaves.length; i += SUBMENU_THRESHOLD) {
+            const chunk = leaves.slice(i, i + SUBMENU_THRESHOLD);
+            const first = chunk[0].label[0]?.toLowerCase() ?? '';
+            const last  = chunk[chunk.length - 1].label[0]?.toLowerCase() ?? '';
+            const label = first === last ? first.toUpperCase() : `${first.toUpperCase()} … ${last.toUpperCase()}`;
+            result.push({ kind: 'sub', label, children: chunk });
+        }
+        return result;
+    }
+
+    type Actions = {
+        taclets: TermActionDesc[];
+        macros:  TermActionDesc[];
+        other:   TermActionDesc[];
+    };
+
+    type ContextMenuState = {
+        open: boolean;
+        x: number;
+        y: number;
+        actions: Actions;
+    };
+
+    let contextMenuState = $state<ContextMenuState>({
+        open: false,
+        x: 0,
+        y: 0,
+        actions: { taclets: [], macros: [], other: [] },
+    });
+
+    /** Build the final list of MenuItems to render. */
+    const menuItems = $derived.by((): MenuItem[] => {
+        const { taclets, macros, other } = contextMenuState.actions;
+        const total = taclets.length + macros.length + other.length;
+
+        if (total === 0) {
+            return [{ kind: 'item', label: 'No rules applicable', action: null as any }];
+        }
+
+        const items: MenuItem[] = [];
+
+        function addSection(label: string, actions: TermActionDesc[]) {
+            if (actions.length === 0) return;
+            if (items.length > 0) items.push({ kind: 'sep' });
+            items.push({ kind: 'header', label });
+            const sorted = [...actions].sort((a, b) =>
+                actionName(a).localeCompare(actionName(b)));
+            items.push(...buildGroup(sorted));
+        }
+
+        addSection('Taclets', taclets);
+        addSection('Macros',  macros);
+        addSection('Other',   other);
+
+        return items;
+    });
+
     function onClick(event: MouseEvent, index: number) {
         const textStart = spans[index].textStart;
-
         appState.client
             .goalActions(sequent.id, textStart)
             .then((actions: TermActionDesc[]) => {
@@ -153,8 +223,8 @@
                     y: event.pageY,
                     actions: {
                         taclets: actions.filter((a) => a.kind === TermActionKind.Taclet),
-                        macros: actions.filter((a) => a.kind === TermActionKind.Macro),
-                        other: actions.filter(
+                        macros:  actions.filter((a) => a.kind === TermActionKind.Macro),
+                        other:   actions.filter(
                             (a) => a.kind !== TermActionKind.Taclet && a.kind !== TermActionKind.Macro,
                         ),
                     },
@@ -163,20 +233,15 @@
     }
 
     function applyAction(id: TermActionId) {
+        if (!id) return; // "No rules applicable" sentinel
         contextMenuState.open = false;
-
         appState.client
             .applyAction(id)
             .then((ok: boolean) => {
-                if (ok) {
-                    appState.proofTreeChanged.notify();
-                } else {
-                    console.error("failed to apply rule");
-                }
+                if (ok) appState.proofTreeChanged.notify();
+                else    console.error("failed to apply rule");
             })
-            .catch((err: Error) => {
-                // TODO: Post error to error widget.
-            });
+            .catch((_err: Error) => {});
     }
 </script>
 
@@ -201,43 +266,55 @@
         positionX={contextMenuState.x}
         positionY={contextMenuState.y}
     >
-        <div class="action-list">
-            <RuleList
-                name={"Taclet"}
-                actions={contextMenuState.actions.taclets}
-                onApply={(action) => applyAction(action.commandId)}
-                {actionName}
-            />
-            <RuleList
-                name={"Macros"}
-                actions={contextMenuState.actions.macros}
-                onApply={(action) => applyAction(action.commandId)}
-                {actionName}
-            />
-            <RuleList
-                name={"Other"}
-                actions={contextMenuState.actions.other}
-                onApply={(action) => applyAction(action.commandId)}
-                {actionName}
-            />
-        </div>
+        {#each menuItems as item}
+            {#if item.kind === 'sep'}
+                <div class="menu-sep" role="separator"></div>
+
+            {:else if item.kind === 'header'}
+                <div class="menu-header">{item.label}</div>
+
+            {:else if item.kind === 'item'}
+                <button
+                    class="menu-item"
+                    class:menu-empty={!item.action}
+                    onclick={() => applyAction(item.action)}
+                    disabled={!item.action}
+                >
+                    {item.label}
+                </button>
+
+            {:else if item.kind === 'sub'}
+                <!-- svelte-ignore a11y_no_static_element_interactions -->
+                <div class="menu-submenu-host">
+                    <div class="menu-item menu-has-sub">
+                        <span>{item.label}</span>
+                        <span class="menu-arrow">▶</span>
+                    </div>
+                    <div class="menu-submenu">
+                        {#each item.children as child}
+                            <button
+                                class="menu-item"
+                                onclick={() => applyAction(child.action)}
+                            >
+                                {child.label}
+                            </button>
+                        {/each}
+                    </div>
+                </div>
+            {/if}
+        {/each}
     </ContextMenu>
 </div>
 
 <style>
+    /* ── Span buttons ─────────────────────────────────────────────────────── */
     .tree {
         padding: 10px;
         border-radius: 6px;
-        /* No overflow management here — .sequent-content (overflow: auto) handles
-           scrolling.  Clipping or forced wrapping here caused characters from long
-           server-formatted lines to appear on the wrong visual line. */
     }
 
     .tree button {
         display: inline;
-        /* Must match the <pre> ancestor so server-formatted line breaks are the
-           ONLY breaks.  pre-wrap (the old value) allowed additional wrapping at the
-           container edge, shifting closing braces and other tokens up a line. */
         white-space: pre;
         background: none;
         border: none;
@@ -249,7 +326,6 @@
         border-radius: 2px;
     }
 
-    /* Use .tree button.cls to beat the .tree button { background: none } rule */
     .tree button.span-hover {
         background-color: var(--c-span-hover);
     }
@@ -266,8 +342,100 @@
         outline-offset: 1px;
     }
 
-    .action-list {
+    /* ── Menu items ───────────────────────────────────────────────────────── */
+    .menu-sep {
+        height: 1px;
+        background: var(--c-border, #444);
+        margin: 3px 0;
+    }
+
+    .menu-header {
+        padding: 4px 12px 2px;
+        font-size: 10px;
+        font-weight: 600;
+        letter-spacing: 0.07em;
+        text-transform: uppercase;
+        color: var(--c-text-muted, #888);
+        pointer-events: none;
+    }
+
+    .menu-item {
         display: flex;
-        overflow: scroll;
+        align-items: center;
+        justify-content: space-between;
+        width: 100%;
+        padding: 5px 12px;
+        background: none;
+        border: none;
+        border-radius: 0;
+        color: var(--c-text, #eee);
+        font: inherit;
+        font-size: 13px;
+        text-align: left;
+        cursor: pointer;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        box-sizing: border-box;
+    }
+
+    .menu-item:hover,
+    .menu-item:focus-visible {
+        background: var(--c-accent, #4a7fd4);
+        color: #fff;
+        outline: none;
+    }
+
+    .menu-item.menu-empty,
+    .menu-item:disabled {
+        color: var(--c-text-muted, #888);
+        cursor: default;
+    }
+
+    .menu-item.menu-empty:hover,
+    .menu-item:disabled:hover {
+        background: none;
+        color: var(--c-text-muted, #888);
+    }
+
+    /* ── Submenu ──────────────────────────────────────────────────────────── */
+    .menu-submenu-host {
+        position: relative;
+    }
+
+    .menu-has-sub {
+        /* give the arrow a consistent gap */
+        gap: 8px;
+    }
+
+    .menu-arrow {
+        font-size: 9px;
+        opacity: 0.7;
+        flex-shrink: 0;
+    }
+
+    .menu-submenu {
+        display: none;
+        position: absolute;
+        left: 100%;
+        top: -4px;         /* align with the parent row */
+        background: var(--c-panel-2, #2a2a2a);
+        border: 1px solid var(--c-border, #444);
+        border-radius: 6px;
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+        min-width: 180px;
+        max-width: 340px;
+        padding: 4px 0;
+        z-index: 1001;
+    }
+
+    .menu-submenu-host:hover .menu-submenu {
+        display: block;
+    }
+
+    /* Highlight the parent row while the submenu is open */
+    .menu-submenu-host:hover > .menu-item {
+        background: var(--c-accent, #4a7fd4);
+        color: #fff;
     }
 </style>

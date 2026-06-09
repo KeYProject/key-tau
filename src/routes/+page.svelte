@@ -14,7 +14,7 @@
     import type { AppState } from "$lib/AppState.svelte";
     import { ReactiveSignal } from "$lib/reactive";
     import { preferences, effectiveFont } from "$lib/preferences";
-    import { BACKEND_CAPABILITIES } from "$lib/backend";
+    import { getBackend } from "$lib/backends/registry";
     import {
         makeDefaultColumns,
         type SequentColumn,
@@ -26,7 +26,7 @@
         proof: null,
         active_node: null,
         proofTreeChanged: new ReactiveSignal(),
-        capabilities: BACKEND_CAPABILITIES[$preferences.flavor],
+        capabilities: getBackend($preferences.flavor).capabilities,
     });
 
     let errorState: string | null = $state(null);
@@ -158,7 +158,7 @@
     $effect(() => {
         const flavor = $preferences.flavor;
         appState.client.setFlavor(flavor);
-        appState.capabilities = BACKEND_CAPABILITIES[flavor];
+        appState.capabilities = getBackend(flavor).capabilities;
     });
 
     // ── Apply global font preferences to :root ───────────────────────────────

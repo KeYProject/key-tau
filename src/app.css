@@ -22,6 +22,8 @@
   --c-active-outline: rgba(80, 200, 120, 0.95);
   --c-hover-bg: #2b2b2b;
   --c-span-hover: gray;
+  --c-accent: #4a7fd4;
+  --c-text-muted: #888;
 
   --c-main-background: #1a1a1a;
   --c-main: black;
@@ -47,6 +49,8 @@
   --c-active-outline: rgba(34, 139, 34, 0.8);
   --c-hover-bg: #eceef1;
   --c-span-hover: #cfcfcf;
+  --c-accent: #2563eb;
+  --c-text-muted: #999;
 
   --c-main-background: #f0f2f5;
   --c-main: white;

@@ -1,6 +1,6 @@
 import { writable } from "svelte/store";
 import type { ConnectionConfig } from "./api";
-import type { BackendFlavor } from "./backend";
+import type { BackendFlavor } from "./backends/registry";
 
 // ── Font preset options ──────────────────────────────────────────────────────
 
