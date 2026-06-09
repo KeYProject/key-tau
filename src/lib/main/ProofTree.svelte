@@ -5,210 +5,272 @@
 
     let { appState } = $props();
 
-    type Node =
-        | { kind: "real"; node: TreeNodeDesc; depth: number }
-        | { kind: "virtual"; label: string; depth: number };
+    // ── Types ──────────────────────────────────────────────────────────────
 
-    let nodes = $state<Node[]>([]);
-    let searchQuery = $state("");
-    let collapsedNodes = $state<Set<string>>(new Set());
-
-    type CtxMenuState = {
-        open: boolean;
-        x: number;
-        y: number;
-        node: TreeNodeDesc | null;
+    type RealNode = {
+        kind: "real";
+        node: TreeNodeDesc;
+        depth: number;        // visual indentation (flat for chains)
+        logicalDepth: number; // used for collapse range — always increments
+        expanded: boolean;
+        loading: boolean;
+        hasChildren: boolean | null; // null = unknown until first expand attempt
+        isChainNode: boolean; // true for single-child chain nodes — no toggle shown
     };
 
-    let ctxMenu = $state<CtxMenuState>({
-        open: false,
-        x: 0,
-        y: 0,
-        node: null,
+    type VirtualNode = {
+        kind: "virtual";
+        label: string;
+        depth: number;
+        logicalDepth: number;
+    };
+
+    type FlatNode = RealNode | VirtualNode;
+
+    // ── Virtual scroll constants ───────────────────────────────────────────
+
+    const ROW_HEIGHT = 32;
+    const OVERSCAN = 25;
+    // Max nodes to auto-follow in a linear chain without user interaction
+    const MAX_CHAIN = 300;
+
+    // ── State ──────────────────────────────────────────────────────────────
+
+    let nodes = $state<FlatNode[]>([]);
+    let searchQuery = $state("");
+    let isInitialLoading = $state(false);
+
+    let scrollTop = $state(0);
+    let viewportHeight = $state(500);
+    let containerEl: HTMLDivElement | null = $state(null);
+
+    type CtxMenu = { open: boolean; x: number; y: number; node: TreeNodeDesc | null };
+    let ctxMenu = $state<CtxMenu>({ open: false, x: 0, y: 0, node: null });
+
+    // ── Virtual scroll derived ─────────────────────────────────────────────
+
+    const visibleNodes = $derived.by(() => {
+        const query = searchQuery.trim().toLowerCase();
+        if (query) {
+            // In search mode: filter the full list (no virtual scroll)
+            return nodes
+                .map((n, i) => ({ n, i }))
+                .filter(({ n }) => {
+                    if (n.kind === "virtual") return false;
+                    return (
+                        n.node.name.toLowerCase().includes(query) ||
+                        n.node.id.nodeId.toString().includes(query)
+                    );
+                });
+        }
+        const first = Math.max(0, Math.floor(scrollTop / ROW_HEIGHT) - OVERSCAN);
+        const last = Math.min(nodes.length, Math.ceil((scrollTop + viewportHeight) / ROW_HEIGHT) + OVERSCAN);
+        return nodes.slice(first, last).map((n, i) => ({ n, i: first + i }));
     });
 
-    function openCtxMenu(e: MouseEvent, node: TreeNodeDesc) {
-        e.preventDefault();
-        ctxMenu = { open: true, x: e.clientX, y: e.clientY, node };
-    }
+    const totalHeight = $derived(nodes.length * ROW_HEIGHT);
+    const spacerTop = $derived(
+        searchQuery.trim()
+            ? 0
+            : Math.max(0, Math.floor(scrollTop / ROW_HEIGHT) - OVERSCAN) * ROW_HEIGHT,
+    );
 
-    function statusFromName(name: string) {
+    // ── Helpers ────────────────────────────────────────────────────────────
+
+    function statusFromName(name: string): "open" | "closed" | "unknown" {
         const up = name.toUpperCase();
         if (up.includes("OPEN")) return "open";
         if (up.includes("CLOSED")) return "closed";
         return "unknown";
     }
 
-    function virtualStatus(index: number): "open" | "closed" | "mixed" {
-        let hasOpen = false;
-        let hasClosed = false;
-        const currentDepth = nodes[index]?.depth ?? 0;
-
-        for (let i = index + 1; i < nodes.length; i++) {
-            const item = nodes[i];
-            if (item.depth <= currentDepth) break;
-            if (item.kind !== "real") continue;
-
-            const s = statusFromName(item.node.name);
-            if (s === "open") hasOpen = true;
-            if (s === "closed") hasClosed = true;
-            if (hasOpen && hasClosed) return "mixed";
-        }
-
-        if (hasOpen) return "open";
-        if (hasClosed) return "closed";
-        return "open";
-    }
-
-    function isLeaf(index: number) {
-        const currentDepth = nodes[index]?.depth ?? 0;
-        const nextDepth = nodes[index + 1]?.depth ?? -1;
-        return nextDepth <= currentDepth;
+    // Leaf nodes are terminal proof goals — they cannot have children.
+    function isLeafNode(node: TreeNodeDesc): boolean {
+        const s = statusFromName(node.name);
+        return s === "open" || s === "closed";
     }
 
     function isActive(node: TreeNodeDesc) {
-        return Number(appState.active_node?.nodeId) === Number(node.id.nodeId);
+        return String(appState.active_node?.nodeId) === String(node.id.nodeId);
     }
 
-    function toggleCollapse(nodeId: string) {
-        if (collapsedNodes.has(nodeId)) {
-            collapsedNodes.delete(nodeId);
+    function makeReal(node: TreeNodeDesc, depth: number, logicalDepth: number, isChainNode = false): RealNode {
+        return { kind: "real", node, depth, logicalDepth, expanded: false, loading: false, hasChildren: null, isChainNode };
+    }
+
+    // ── Lazy expand / collapse ─────────────────────────────────────────────
+
+    // Fetch children and flatten linear chains automatically (up to MAX_CHAIN).
+    // Returns the flat node list to insert, already depth-adjusted.
+    async function fetchExpanded(
+        client: Client,
+        proof: ProofId,
+        node: TreeNodeDesc,
+        baseDepth: number,
+        baseLogicalDepth: number,
+        budget: number,
+    ): Promise<FlatNode[]> {
+        if (budget <= 0) return [];
+        const children: TreeNodeDesc[] = await client.proofTreeChildren(proof, node.id);
+
+        if (children.length === 0) return [];
+
+        if (children.length === 1) {
+            // Linear chain: same visual depth, logical depth increments
+            const child = children[0];
+            const childNode = makeReal(child, baseDepth, baseLogicalDepth + 1, true);
+            const deeper = await fetchExpanded(client, proof, child, baseDepth, baseLogicalDepth + 1, budget - 1);
+            if (deeper.length > 0) childNode.expanded = true;
+            return [childNode, ...deeper];
+        }
+
+        // Branch: both depths increment
+        const result: FlatNode[] = [];
+        for (let i = 0; i < children.length; i++) {
+            result.push({ kind: "virtual", label: `Branch ${i + 1}`, depth: baseDepth + 1, logicalDepth: baseLogicalDepth + 1 });
+            result.push(makeReal(children[i], baseDepth + 2, baseLogicalDepth + 2));
+        }
+        return result;
+    }
+
+    async function expandNode(index: number) {
+        const item = nodes[index];
+        if (item.kind !== "real" || item.loading) return;
+
+        item.loading = true;
+        try {
+            const children = await fetchExpanded(
+                appState.client,
+                appState.proof,
+                item.node,
+                item.depth,
+                item.logicalDepth,
+                MAX_CHAIN,
+            );
+            // Re-look up item by index after await to guard against concurrent mutations
+            const current = nodes[index];
+            if (current?.kind !== "real" || current.node.id.nodeId !== item.node.id.nodeId) return;
+            current.hasChildren = children.length > 0;
+            if (children.length > 0) {
+                current.expanded = true;
+                nodes.splice(index + 1, 0, ...children);
+            } else {
+                current.expanded = false;
+            }
+        } catch (err) {
+            console.error("Failed to expand node:", err);
+        } finally {
+            item.loading = false;
+        }
+    }
+
+    function collapseNode(index: number) {
+        const item = nodes[index];
+        if (item.kind !== "real") return;
+        item.expanded = false;
+
+        const ld = item.logicalDepth;
+        let end = index + 1;
+        while (end < nodes.length && nodes[end].logicalDepth > ld) end++;
+        nodes.splice(index + 1, end - index - 1);
+    }
+
+    function toggleNode(index: number) {
+        const item = nodes[index];
+        if (item.kind !== "real") return;
+        if (item.expanded) {
+            collapseNode(index);
         } else {
-            collapsedNodes.add(nodeId);
+            expandNode(index);
         }
-        collapsedNodes = new Set(collapsedNodes);
     }
 
-    function isCollapsed(nodeId: string) {
-        return collapsedNodes.has(nodeId);
+    // ── Context menu ───────────────────────────────────────────────────────
+
+    function openCtxMenu(e: MouseEvent, node: TreeNodeDesc) {
+        e.preventDefault();
+        ctxMenu = { open: true, x: e.clientX, y: e.clientY, node };
     }
 
-    function isHiddenByCollapse(index: number): boolean {
-        const currentNode = nodes[index];
-        if (!currentNode) return false;
+    // ── Initial load + auto-navigation ────────────────────────────────────
 
-        for (let i = index - 1; i >= 0; i--) {
-            const ancestor = nodes[i];
-            if (ancestor.depth < currentNode.depth) {
-                if (ancestor.kind === "virtual") continue;
-                if (collapsedNodes.has(ancestor.node.id.nodeId)) return true;
-            }
+    async function loadRoot(client: Client, proof: ProofId) {
+        isInitialLoading = true;
+        nodes = [];
+        try {
+            const root = await client.proofTreeRoot(proof);
+            const rootNode = makeReal(root, 0, 0);
+            nodes = [rootNode];
+            // Auto-expand root to show something useful
+            await expandNode(0);
+        } finally {
+            isInitialLoading = false;
         }
-
-        return false;
     }
 
-    function matchesSearch(node: TreeNodeDesc): boolean {
-        if (!searchQuery.trim()) return true;
-        const query = searchQuery.toLowerCase();
-        return (
-            node.name.toLowerCase().includes(query) ||
-            node.id.nodeId.toString().includes(query)
-        );
-    }
-
-    function hasMatchingDescendant(index: number): boolean {
-        if (!searchQuery.trim()) return false;
-        const currentDepth = nodes[index]?.depth;
-
-        for (let i = index + 1; i < nodes.length; i++) {
-            const node = nodes[i];
-            if (node.depth <= currentDepth) break;
-            if (node.kind === "virtual") return true;
-            if (matchesSearch(node.node)) return true;
-        }
-        return false;
-    }
-
-    function shouldShowNode(index: number): boolean {
-        const node = nodes[index];
-        if (!node) return false;
-        if (isHiddenByCollapse(index)) return false;
-        if (!searchQuery.trim()) return true;
-        if (node.kind === "virtual") return true;
-        return matchesSearch(node.node) || hasMatchingDescendant(index);
-    }
-
-    function findNextActiveNode(n: Node[], activeNodeId: NodeId | null): NodeId | null {
-        const currentIndex = n.findIndex(
-            (item) =>
-                item.kind === "real" &&
-                Number(item.node.id.nodeId) === Number(activeNodeId?.nodeId),
-        );
-        if (currentIndex === -1) return null;
-
-        for (let i = currentIndex + 1; i < n.length; i++) {
-            const item = n[i];
+    function findNextOpenGoal(): NodeId | null {
+        for (const item of nodes) {
             if (item.kind !== "real") continue;
-            if (item.node.name.toUpperCase().includes("OPEN")) return item.node.id;
+            if (statusFromName(item.node.name) === "open") return item.node.id;
         }
-
-        for (let i = currentIndex + 1; i < n.length; i++) {
-            const item = n[i];
-            if (item.kind !== "real") continue;
-            const next = n[i + 1];
-            if (!next || next.depth <= item.depth) return item.node.id;
-        }
-
         return null;
-    }
-
-    async function loadTreeCollapsed(client: Client, proof: ProofId): Promise<Node[]> {
-        const out: Node[] = [];
-        const childrenCache = new Map<number, TreeNodeDesc[]>();
-        const idOf = (n: TreeNodeDesc) => Number(n.id.nodeId);
-
-        async function getChildren(node: TreeNodeDesc): Promise<TreeNodeDesc[]> {
-            const id = idOf(node);
-            if (childrenCache.has(id)) return childrenCache.get(id)!;
-            const kids = await client.proofTreeChildren(proof, node.id);
-            childrenCache.set(id, kids);
-            return kids;
-        }
-
-        async function emit(node: TreeNodeDesc, depth: number): Promise<void> {
-            const nodeId = idOf(node);
-            out.push({ kind: "real", node, depth });
-
-            const kids = await getChildren(node);
-
-            if (kids.length === 1) {
-                await emit(kids[0], depth);
-                return;
-            }
-
-            for (let i = 0; i < kids.length; i++) {
-                out.push({ kind: "virtual", label: `${nodeId}.${i + 1}`, depth: depth + 1 });
-                await emit(kids[i], depth + 2);
-            }
-        }
-
-        const root = await client.proofTreeRoot(proof);
-        await emit(root, 0);
-        return out;
     }
 
     const waker = appState.proofTreeChanged.subscribe();
 
     $effect(() => {
         $waker;
-        if (appState.proof == null) return;
-        loadTreeCollapsed(appState.client, appState.proof).then((n) => {
-            const next = findNextActiveNode(n, appState.active_node);
-            nodes = n;
+        if (appState.proof == null) {
+            nodes = [];
+            return;
+        }
+        loadRoot(appState.client, appState.proof).then(() => {
+            const next = findNextOpenGoal();
             if (next) appState.active_node = next;
         });
     });
+
+    // ── Scroll tracking ────────────────────────────────────────────────────
+
+    $effect(() => {
+        if (!containerEl) return;
+        const ro = new ResizeObserver((entries) => {
+            viewportHeight = entries[0].contentRect.height;
+        });
+        ro.observe(containerEl);
+        return () => ro.disconnect();
+    });
+
+    function onScroll(e: Event) {
+        scrollTop = (e.target as HTMLElement).scrollTop;
+    }
+
+    // Scroll active node into view
+    $effect(() => {
+        if (!containerEl || !appState.active_node) return;
+        const idx = nodes.findIndex(
+            (n) => n.kind === "real" && String(n.node.id.nodeId) === String(appState.active_node?.nodeId),
+        );
+        if (idx === -1) return;
+        const top = idx * ROW_HEIGHT;
+        const bottom = top + ROW_HEIGHT;
+        if (top < containerEl.scrollTop || bottom > containerEl.scrollTop + viewportHeight) {
+            containerEl.scrollTop = top - viewportHeight / 2 + ROW_HEIGHT / 2;
+        }
+    });
 </script>
 
-<div class="proof-tree-container">
-    <h3>Proof Tree</h3>
+<div class="tree-container">
+    <div class="tree-header">
+        <h3>Proof Tree</h3>
+        <span class="node-count">{nodes.length} nodes</span>
+    </div>
 
-    <div class="search-container">
+    <div class="search-row">
         <input
             type="text"
             class="search-input"
-            placeholder="Suche nach Name oder ID..."
+            placeholder="Search by name or ID…"
             bind:value={searchQuery}
         />
         {#if searchQuery}
@@ -216,222 +278,369 @@
         {/if}
     </div>
 
-    <ul class="node-list">
-        {#each nodes as item, index (item.kind === "real" ? item.node.id.nodeId : `v-${index}`)}
-            {#if shouldShowNode(index)}
-                <li style="margin-left: {item.depth * 14}px;">
-                    {#if item.kind === "real"}
-                        <button
-                            class="node {statusFromName(item.node.name)} {isActive(item.node) ? 'active' : ''} {isLeaf(index) ? 'leaf' : 'internal'}"
-                            onclick={() => (appState.active_node = item.node.id)}
-                            oncontextmenu={(e) => openCtxMenu(e, item.node)}
-                        >
-                            {#if !isLeaf(index)}
-                                <!-- svelte-ignore a11y_click_events_have_key_events -->
-                                <!-- svelte-ignore a11y_no_static_element_interactions -->
-                                <span
-                                    class="collapse-icon"
-                                    onclick={(e) => {
-                                        e.stopPropagation();
-                                        toggleCollapse(item.node.id.nodeId);
-                                    }}
-                                >
-                                    {isCollapsed(item.node.id.nodeId) ? "▶" : "▼"}
-                                </span>
-                            {/if}
-                            {Number(item.node.id.nodeId)}: {item.node.name}
-                        </button>
+    {#if isInitialLoading}
+        <div class="loading-banner">Loading proof tree…</div>
+    {:else}
+        <div
+            class="scroll-viewport"
+            bind:this={containerEl}
+            onscroll={onScroll}
+        >
+            {#if searchQuery.trim()}
+                <!-- Search results: plain list, no virtual scroll needed -->
+                <div class="search-results">
+                    {#if visibleNodes.length === 0}
+                        <div class="empty-msg">No matching nodes</div>
                     {:else}
-                        <div class="virtual {virtualStatus(index)}">
-                            {item.label}
-                        </div>
+                        {#each visibleNodes as { n, i }}
+                            {#if n.kind === "real"}
+                                <button
+                                    class="node-row"
+                                    class:active={isActive(n.node)}
+                                    class:open={statusFromName(n.node.name) === "open"}
+                                    class:closed={statusFromName(n.node.name) === "closed"}
+                                    onclick={() => (appState.active_node = n.node.id)}
+                                    oncontextmenu={(e) => openCtxMenu(e, n.node)}
+                                >
+                                    <span class="status-dot status-{statusFromName(n.node.name)}"></span>
+                                    <span class="node-label">
+                                        <span class="node-id">{n.node.id.nodeId}</span>
+                                        {n.node.name}
+                                    </span>
+                                </button>
+                            {/if}
+                        {/each}
                     {/if}
-                </li>
+                </div>
+            {:else}
+                <!-- Virtual scroll: spacer + visible slice -->
+                <div class="virtual-list" style="height: {totalHeight}px;">
+                    <div style="transform: translateY({spacerTop}px);">
+                        {#each visibleNodes as { n, i } (n.kind === "real" ? n.node.id.nodeId : `v-${i}`)}
+                            <div class="row" style="height: {ROW_HEIGHT}px;">
+                                {#if n.kind === "real"}
+                                    <div
+                                        class="indent"
+                                        style="width: {Math.min(n.depth * 12, 180) + 8}px; flex-shrink: 0;"
+                                    ></div>
+                                    <!-- Toggle only on branch points — never on chain nodes or leaf goals -->
+                                    {#if n.isChainNode || isLeafNode(n.node)}
+                                        <span class="toggle-placeholder"></span>
+                                    {:else}
+                                        <button
+                                            class="toggle-btn"
+                                            onclick={() => toggleNode(i)}
+                                            title={n.expanded ? "Collapse" : "Expand"}
+                                        >
+                                            {#if n.loading}
+                                                <span class="spinner">⟳</span>
+                                            {:else if n.expanded}
+                                                ▾
+                                            {:else if n.hasChildren === false}
+                                                &nbsp;
+                                            {:else}
+                                                ▸
+                                            {/if}
+                                        </button>
+                                    {/if}
+                                    <button
+                                        class="node-row"
+                                        class:active={isActive(n.node)}
+                                        class:open={statusFromName(n.node.name) === "open"}
+                                        class:closed={statusFromName(n.node.name) === "closed"}
+                                        onclick={() => (appState.active_node = n.node.id)}
+                                        oncontextmenu={(e) => openCtxMenu(e, n.node)}
+                                    >
+                                        <span class="status-dot status-{statusFromName(n.node.name)}"></span>
+                                        <span class="node-label">
+                                            <span class="node-id">{n.node.id.nodeId}</span>
+                                            {n.node.name}
+                                        </span>
+                                    </button>
+                                {:else}
+                                    <!-- Virtual branch marker -->
+                                    <div
+                                        class="indent"
+                                        style="width: {Math.min(n.depth * 12, 180) + 8}px; flex-shrink: 0;"
+                                    ></div>
+                                    <div class="branch-marker">
+                                        <span class="branch-icon">⑂</span>
+                                        {n.label}
+                                    </div>
+                                {/if}
+                            </div>
+                        {/each}
+                    </div>
+                </div>
             {/if}
-        {/each}
-    </ul>
-
-    <ContextMenu
-        open={ctxMenu.open}
-        positionX={ctxMenu.x}
-        positionY={ctxMenu.y}
-        onClose={() => (ctxMenu.open = false)}
-    >
-        <div class="ctx-menu">
-            <NodeInfo
-                {appState}
-                nodeId={ctxMenu.node!.id}
-                nodeName={ctxMenu.node!.name}
-            />
         </div>
-    </ContextMenu>
+    {/if}
 </div>
 
+<ContextMenu
+    open={ctxMenu.open}
+    positionX={ctxMenu.x}
+    positionY={ctxMenu.y}
+    onClose={() => (ctxMenu.open = false)}
+>
+    <div class="ctx-content">
+        <NodeInfo
+            {appState}
+            nodeId={ctxMenu.node?.id ?? null}
+            nodeName={ctxMenu.node?.name ?? null}
+        />
+    </div>
+</ContextMenu>
+
 <style>
-    .proof-tree-container {
+    .tree-container {
         height: 100%;
         display: flex;
         flex-direction: column;
-        padding: 0 10px;
         overflow: hidden;
     }
 
-    .proof-tree-container h3 {
-        margin: 0 0 10px 0;
+    .tree-header {
+        display: flex;
+        align-items: baseline;
+        gap: 8px;
         flex-shrink: 0;
+        padding: 0 4px 6px;
+        border-bottom: 1px solid var(--c-border);
+        margin-bottom: 6px;
     }
 
-    .search-container {
+    .tree-header h3 {
+        margin: 0;
+        font-size: 13px;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.4px;
+        opacity: 0.7;
+    }
+
+    .node-count {
+        font-size: 11px;
+        opacity: 0.35;
+    }
+
+    .search-row {
         position: relative;
-        margin: 10px 0;
+        flex-shrink: 0;
+        margin-bottom: 6px;
     }
 
     .search-input {
         width: 100%;
-        padding: 10px 35px 10px 12px;
+        padding: 6px 28px 6px 10px;
         background: var(--c-hover-bg);
-        border: 1px solid rgba(255, 255, 255, 0.12);
-        border-radius: 8px;
-        font-size: 14px;
+        border: 1px solid var(--c-border);
+        border-radius: 6px;
+        font-size: 12px;
+        color: var(--c-text);
         box-sizing: border-box;
     }
 
     .search-input:focus {
         outline: none;
-        border-color: rgba(80, 200, 120, 0.5);
+        border-color: var(--c-active-outline);
     }
 
     .search-input::placeholder {
         color: var(--c-text);
-        opacity: 0.4;
+        opacity: 0.35;
     }
 
     .clear-btn {
         position: absolute;
-        right: 8px;
+        right: 6px;
         top: 50%;
         transform: translateY(-50%);
         background: transparent;
         border: none;
         color: var(--c-text);
         cursor: pointer;
-        padding: 4px 8px;
-        font-size: 16px;
-        opacity: 0.5;
+        font-size: 12px;
+        opacity: 0.45;
+        padding: 2px 4px;
     }
 
     .clear-btn:hover {
         opacity: 1;
     }
 
-    .node-list {
+    .loading-banner {
+        padding: 20px;
+        text-align: center;
+        opacity: 0.45;
+        font-size: 13px;
+    }
+
+    .scroll-viewport {
         flex: 1;
         overflow-y: auto;
         overflow-x: hidden;
-        list-style: none;
-        padding: 0;
-        margin: 0;
+        position: relative;
     }
 
-    .node {
+    .virtual-list {
+        position: relative;
         width: 100%;
-        text-align: left;
-        word-wrap: break-word;
-        white-space: normal;
+    }
+
+    .row {
         display: flex;
         align-items: center;
-        gap: 8px;
-        color: var(--c-text);
-        border: 1px solid rgba(255, 255, 255, 0.08);
-        padding: 8px 10px;
-        margin: 6px 0;
-        border-radius: 8px;
-        background: var(--c-hover-bg);
-        font-weight: 600;
-        cursor: pointer;
-        transition:
-            border-color 120ms ease,
-            transform 120ms ease;
-    }
-
-    .node:hover {
-        border-color: rgba(255, 255, 255, 0.22);
-        transform: translateY(-1px);
-    }
-
-    .virtual {
         width: 100%;
-        padding: 6px 10px;
-        margin: 6px 0;
-        border-radius: 8px;
-        border: 1px dashed rgba(255, 255, 255, 0.2);
-        opacity: 0.8;
-        background: rgba(255, 255, 255, 0.04);
-        font-weight: 600;
+        overflow: hidden;
     }
 
-    .virtual.open {
-        border-color: rgba(255, 100, 100, 0.45);
-        background: rgba(255, 80, 80, 0.1);
+    .indent {
+        flex-shrink: 0;
     }
 
-    .virtual.closed {
-        border-color: rgba(80, 200, 120, 0.45);
-        background: rgba(80, 200, 120, 0.1);
+    .toggle-placeholder {
+        width: 18px;
+        flex-shrink: 0;
     }
 
-    .virtual.mixed {
-        border-color: rgba(255, 180, 60, 0.45);
-        background: rgba(255, 180, 60, 0.08);
-    }
-
-    .collapse-icon {
-        display: inline-flex;
+    .toggle-btn {
+        width: 18px;
+        height: 18px;
+        flex-shrink: 0;
+        display: flex;
         align-items: center;
         justify-content: center;
-        width: 16px;
-        height: 16px;
-        font-size: 10px;
-        opacity: 0.7;
-        transition: opacity 0.2s;
+        background: transparent;
+        border: none;
+        color: var(--c-text);
+        font-size: 11px;
+        cursor: pointer;
+        opacity: 0.5;
+        padding: 0;
+        border-radius: 3px;
     }
 
-    .collapse-icon:hover {
+    .toggle-btn:hover {
         opacity: 1;
+        background: var(--c-hover-bg);
     }
 
-    .open {
-        background: var(--c-node-open);
+    .node-row {
+        flex: 1;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        height: 100%;
+        padding: 0 8px 0 4px;
+        background: transparent;
+        border: none;
+        color: var(--c-text);
+        font-size: 12px;
+        text-align: left;
+        cursor: pointer;
+        border-radius: 4px;
+        overflow: hidden;
+        min-width: 0;
     }
 
-    .closed {
-        background: var(--c-node-closed);
+    .node-row:hover {
+        background: var(--c-hover-bg);
     }
 
-    .unknown {
-        background: var(--c-node-unknown);
+    .node-row.active {
+        background: rgba(80, 200, 120, 0.12);
+        outline: 1px solid rgba(80, 200, 120, 0.5);
+        outline-offset: -1px;
     }
 
-    .ctx-menu {
+    .node-row.open {
+        color: #ff7070;
+    }
+
+    .node-row.closed {
+        color: #50c878;
+    }
+
+    .node-row.open.active {
+        background: rgba(255, 80, 80, 0.1);
+        outline-color: rgba(255, 80, 80, 0.5);
+    }
+
+    .status-dot {
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        flex-shrink: 0;
+    }
+
+    .status-dot.status-open {
+        background: #ff5555;
+    }
+
+    .status-dot.status-closed {
+        background: #50c878;
+    }
+
+    .status-dot.status-unknown {
+        background: rgba(255, 255, 255, 0.2);
+    }
+
+    .node-label {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        min-width: 0;
+    }
+
+    .node-id {
+        opacity: 0.35;
+        font-size: 10px;
+        margin-right: 4px;
+        font-variant-numeric: tabular-nums;
+    }
+
+    .branch-marker {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        font-size: 11px;
+        opacity: 0.5;
+        font-style: italic;
+        padding: 0 4px;
+    }
+
+    .branch-icon {
+        font-size: 13px;
+        opacity: 0.7;
+    }
+
+    .spinner {
+        display: inline-block;
+        animation: spin 0.7s linear infinite;
+    }
+
+    @keyframes spin {
+        to { transform: rotate(360deg); }
+    }
+
+    .search-results {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        padding: 2px 0;
+    }
+
+    .empty-msg {
+        padding: 20px;
+        text-align: center;
+        opacity: 0.4;
+        font-size: 12px;
+    }
+
+    .ctx-content {
         min-width: 260px;
         max-width: 420px;
         padding: 10px 12px;
-    }
-
-    .node.active {
-        outline: 2px solid rgba(80, 200, 120, 0.95);
-        outline-offset: 2px;
-    }
-
-    .node.leaf {
-        border-left: 6px solid rgba(255, 255, 255, 0.16);
-    }
-
-    .node.internal {
-        border-left: 6px solid rgba(255, 255, 255, 0.34);
-    }
-
-    .node.closed.active {
-        opacity: 0.9;
     }
 </style>

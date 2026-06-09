@@ -20,8 +20,9 @@
 </script>
 
 {#if open}
-    <div class="backdrop" onclick={onBackdropClick}>
-        <div class="modal" onclick={(e) => e.stopPropagation()}>
+    <!-- svelte-ignore a11y_click_events_have_key_events -->
+    <div class="backdrop" role="presentation" onclick={onBackdropClick}>
+        <div class="modal" onclick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" tabindex="-1">
             <button class="close" onclick={onclose}>×</button>
             {@render children()}
         </div>
@@ -39,6 +40,7 @@
         align-items: center;
         justify-content: center;
         z-index: 1000;
+        cursor: default;
     }
 
     .modal {

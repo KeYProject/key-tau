@@ -9,10 +9,78 @@
     let contentEl: HTMLDivElement | null = $state(null);
     let charWidthEstimatorEl: HTMLSpanElement | null = $state(null);
 
-    async function fetchSequent(client: Client, node: NodeId, width: number): Promise<NodeTextDesc> {
+    // ── Search state ────────────────────────────────────────────────────────
+
+    let showSearch = $state(false);
+    let searchQuery = $state("");
+    let currentMatchIdx = $state(0);
+    let searchInputEl: HTMLInputElement | null = $state(null);
+
+    type Match = { start: number; end: number };
+
+    const matches = $derived.by<Match[]>(() => {
+        const q = searchQuery.trim().toLowerCase();
+        if (!q || !sequent?.sequent) return [];
+        const text = sequent.sequent.toLowerCase();
+        const result: Match[] = [];
+        let pos = 0;
+        while (true) {
+            const idx = text.indexOf(q, pos);
+            if (idx === -1) break;
+            result.push({ start: idx, end: idx + q.length });
+            pos = idx + 1;
+        }
+        return result;
+    });
+
+    $effect(() => {
+        // Reset current match index whenever matches list changes
+        matches;
+        currentMatchIdx = 0;
+    });
+
+    function nextMatch() {
+        if (matches.length === 0) return;
+        currentMatchIdx = (currentMatchIdx + 1) % matches.length;
+    }
+
+    function prevMatch() {
+        if (matches.length === 0) return;
+        currentMatchIdx = (currentMatchIdx - 1 + matches.length) % matches.length;
+    }
+
+    function openSearch() {
+        showSearch = true;
+        setTimeout(() => searchInputEl?.focus(), 0);
+    }
+
+    function closeSearch() {
+        showSearch = false;
+        searchQuery = "";
+    }
+
+    function onSearchKeydown(e: KeyboardEvent) {
+        if (e.key === "Escape") {
+            closeSearch();
+        } else if (e.key === "Enter") {
+            e.shiftKey ? prevMatch() : nextMatch();
+            e.preventDefault();
+        }
+    }
+
+    function onWindowKeydown(e: KeyboardEvent) {
+        if ((e.metaKey || e.ctrlKey) && e.key === "f") {
+            openSearch();
+            e.preventDefault();
+        }
+    }
+
+    // ── Sequent fetching ────────────────────────────────────────────────────
+
+    async function fetchSequent(client: Client, node: NodeId, w: number): Promise<NodeTextDesc> {
         const options: PrintOptions = {
             unicode: false,
-            width,
+            width: w,
             indentation: 0,
             pure: false,
             termLabels: true,
@@ -48,14 +116,43 @@
     });
 </script>
 
+<svelte:window onkeydown={onWindowKeydown} />
+
 <div class="sequent-container">
-    <h3>Sequent</h3>
+    <div class="sequent-header">
+        <h3>Sequent</h3>
+        {#if !showSearch}
+            <button class="search-open-btn" onclick={openSearch} title="Search (⌘F)">⌕</button>
+        {/if}
+    </div>
+
+    {#if showSearch}
+        <div class="search-bar">
+            <input
+                type="text"
+                class="search-input"
+                placeholder="Find in sequent…"
+                bind:this={searchInputEl}
+                bind:value={searchQuery}
+                onkeydown={onSearchKeydown}
+            />
+            <span class="match-count">
+                {#if searchQuery.trim()}
+                    {matches.length === 0 ? "No matches" : `${currentMatchIdx + 1} / ${matches.length}`}
+                {/if}
+            </span>
+            <button class="search-nav-btn" onclick={prevMatch} disabled={matches.length === 0} title="Previous match (⇧Enter)">‹</button>
+            <button class="search-nav-btn" onclick={nextMatch} disabled={matches.length === 0} title="Next match (Enter)">›</button>
+            <button class="search-close-btn" onclick={closeSearch} title="Close (Escape)">✕</button>
+        </div>
+    {/if}
+
     <div class="sequent-content" bind:this={contentEl}>
         <!-- Invisible element used to measure character width for line-width calculation. -->
         <code class="character-width-estimator" bind:this={charWidthEstimatorEl}>x</code>
 
         <!-- NOTE: That all of this is on a single line is deliberate: the pre element is whitespace/tab sensitive. -->
-        <pre><code>{#if sequent?.sequent && sequent?.terms}{#key sequent}<TermTree {appState} {sequent} />{/key}{:else}<span>{"<no sequent loaded>"}</span>{/if}</code></pre>
+        <pre><code>{#if sequent?.sequent && sequent?.terms}{#key sequent}<TermTree {appState} {sequent} searchMatches={matches} {currentMatchIdx} />{/key}{:else}<span>{"<no sequent loaded>"}</span>{/if}</code></pre>
     </div>
 </div>
 
@@ -67,9 +164,105 @@
         overflow: hidden;
     }
 
-    .sequent-container h3 {
-        margin: 0 0 10px 0;
+    .sequent-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
         flex-shrink: 0;
+        margin-bottom: 6px;
+    }
+
+    .sequent-header h3 {
+        margin: 0;
+    }
+
+    .search-open-btn {
+        background: transparent;
+        border: none;
+        color: var(--c-text);
+        cursor: pointer;
+        font-size: 16px;
+        opacity: 0.45;
+        padding: 2px 6px;
+        border-radius: 4px;
+        line-height: 1;
+    }
+
+    .search-open-btn:hover {
+        opacity: 1;
+        background: var(--c-hover-bg);
+    }
+
+    .search-bar {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        flex-shrink: 0;
+        margin-bottom: 6px;
+        padding: 4px 6px;
+        background: var(--c-hover-bg);
+        border: 1px solid var(--c-border);
+        border-radius: 6px;
+    }
+
+    .search-input {
+        flex: 1;
+        min-width: 0;
+        padding: 3px 8px;
+        background: var(--c-bg);
+        border: 1px solid var(--c-border);
+        border-radius: 4px;
+        font-size: 12px;
+        color: var(--c-text);
+    }
+
+    .search-input:focus {
+        outline: none;
+        border-color: var(--c-active-outline);
+    }
+
+    .match-count {
+        font-size: 11px;
+        opacity: 0.5;
+        white-space: nowrap;
+        min-width: 60px;
+        text-align: center;
+    }
+
+    .search-nav-btn {
+        background: transparent;
+        border: 1px solid var(--c-border);
+        color: var(--c-text);
+        cursor: pointer;
+        font-size: 14px;
+        line-height: 1;
+        padding: 2px 7px;
+        border-radius: 4px;
+    }
+
+    .search-nav-btn:hover:not(:disabled) {
+        background: var(--c-panel);
+    }
+
+    .search-nav-btn:disabled {
+        opacity: 0.3;
+        cursor: default;
+    }
+
+    .search-close-btn {
+        background: transparent;
+        border: none;
+        color: var(--c-text);
+        cursor: pointer;
+        font-size: 12px;
+        opacity: 0.5;
+        padding: 2px 5px;
+        border-radius: 4px;
+    }
+
+    .search-close-btn:hover {
+        opacity: 1;
+        background: var(--c-panel);
     }
 
     .sequent-content {

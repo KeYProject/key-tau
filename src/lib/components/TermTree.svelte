@@ -9,12 +9,16 @@
     import RuleList from "./sequent/RuleList.svelte";
     import ContextMenu from "./ContextMenu.svelte";
 
+    type Match = { start: number; end: number };
+
     type Props = {
         appState: any;
         sequent: NodeTextDesc;
+        searchMatches?: Match[];
+        currentMatchIdx?: number;
     };
 
-    let { appState, sequent }: Props = $props();
+    let { appState, sequent, searchMatches = [], currentMatchIdx = 0 }: Props = $props();
 
     type Span = {
         content: string;
@@ -106,6 +110,31 @@
         actions: { taclets: [], macros: [], other: [] },
     });
 
+    function spanOverlaps(span: Span, mStart: number, mEnd: number): boolean {
+        return mStart < span.textStart + span.content.length && mEnd > span.textStart;
+    }
+
+    function isMatchSpan(index: number): boolean {
+        return searchMatches.some((m) => spanOverlaps(spans[index], m.start, m.end));
+    }
+
+    function isCurrentMatch(index: number): boolean {
+        if (searchMatches.length === 0 || currentMatchIdx >= searchMatches.length) return false;
+        const m = searchMatches[currentMatchIdx];
+        return spanOverlaps(spans[index], m.start, m.end);
+    }
+
+    // Scroll current match into view whenever it changes
+    let treeEl: HTMLDivElement | null = $state(null);
+
+    $effect(() => {
+        currentMatchIdx;
+        searchMatches;
+        if (!treeEl) return;
+        const el = treeEl.querySelector<HTMLElement>(".span-match-current");
+        el?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    });
+
     function actionName(action: TermActionDesc): string {
         if (action.displayName) return action.displayName;
         const afterColon = action.commandId.id.split(":")[1] ?? action.commandId.id;
@@ -151,16 +180,19 @@
     }
 </script>
 
-<div class="tree">
+<div class="tree" bind:this={treeEl}>
     {#each spans as span, index}
-        <span
+        <button
+            type="button"
             onmouseover={() => (hoveredElement = index)}
+            onfocus={() => (hoveredElement = index)}
             onmouseout={() => { if (hoveredElement === index) hoveredElement = null; }}
+            onblur={() => { if (hoveredElement === index) hoveredElement = null; }}
             onclick={(e) => onClick(e, index)}
             class:span-hover={isMarked(index)}
-        >
-            {span.content}
-        </span>
+            class:span-match={isMatchSpan(index)}
+            class:span-match-current={isCurrentMatch(index)}
+        >{span.content}</button>
     {/each}
 
     <ContextMenu
@@ -203,14 +235,35 @@
         overflow-wrap: break-word;
     }
 
-    .tree span {
+    .tree button {
         display: inline;
         white-space: pre-wrap;
         word-break: break-word;
+        background: none;
+        border: none;
+        padding: 0;
+        margin: 0;
+        color: inherit;
+        font: inherit;
+        cursor: pointer;
+        border-radius: 2px;
     }
 
-    .span-hover {
-        background-color: gray;
+    /* Use .tree button.cls to beat the .tree button { background: none } rule */
+    .tree button.span-hover {
+        background-color: var(--c-span-hover);
+    }
+
+    .tree button.span-match {
+        background-color: rgba(255, 200, 0, 0.25);
+        border-radius: 2px;
+    }
+
+    .tree button.span-match-current {
+        background-color: rgba(255, 160, 0, 0.55);
+        border-radius: 2px;
+        outline: 1px solid rgba(255, 160, 0, 0.8);
+        outline-offset: 1px;
     }
 
     .action-list {

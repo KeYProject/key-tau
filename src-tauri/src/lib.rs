@@ -21,7 +21,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![prover::send_msg])
         .setup(|app| {
             app.manage(State { channel: tx });            
-            let window = app.get_webview_window("main").unwrap();
+            let _window = app.get_webview_window("main").unwrap();
             #[cfg(debug_assertions)]
             window.open_devtools();
             Ok(())
