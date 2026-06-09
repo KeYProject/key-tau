@@ -1,12 +1,6 @@
 <script lang="ts">
     import TermTree from "$lib/components/TermTree.svelte";
-    import type {
-        Client,
-        NodeId,
-        NodeTextDesc,
-        PrintOptions,
-        ProofId,
-    } from "../api";
+    import type { Client, NodeId, NodeTextDesc, PrintOptions } from "../api";
 
     let { appState } = $props();
 
@@ -15,12 +9,7 @@
     let contentEl: HTMLDivElement | null = $state(null);
     let charWidthEstimatorEl: HTMLSpanElement | null = $state(null);
 
-    async function fetchSequent(
-        client: Client,
-        proof: ProofId,
-        node: NodeId,
-        width: number,
-    ) {
+    async function fetchSequent(client: Client, node: NodeId, width: number): Promise<NodeTextDesc> {
         const options: PrintOptions = {
             unicode: false,
             width,
@@ -28,10 +17,7 @@
             pure: false,
             termLabels: true,
         };
-
-        const seq = await client.goalPrint(node, options);
-
-        return seq;
+        return client.goalPrint(node, options);
     }
 
     $effect(() => {
@@ -39,9 +25,8 @@
 
         const ro = new ResizeObserver((entries) => {
             const px = entries[0].contentRect.width;
-            const charWidth = charWidthEstimatorEl?.offsetWidth!;
+            const charWidth = charWidthEstimatorEl!.offsetWidth;
             const newWidth = Math.floor(px / charWidth);
-
             console.debug("resize to new width: " + newWidth);
             width = newWidth;
         });
@@ -51,16 +36,9 @@
     });
 
     $effect(() => {
-        if (appState.proof == null || appState.active_node == null) {
-            return;
-        }
+        if (appState.proof == null || appState.active_node == null) return;
 
-        fetchSequent(
-            appState.client,
-            appState.proof,
-            appState.active_node,
-            width,
-        )
+        fetchSequent(appState.client, appState.active_node, width)
             .then((seq) => {
                 sequent = seq;
             })
@@ -73,23 +51,11 @@
 <div class="sequent-container">
     <h3>Sequent</h3>
     <div class="sequent-content" bind:this={contentEl}>
-        <!-- This element is invisible and only exists so that we can extract
-        the character width, regardless of font size.
-        The character that we use for estimation does not matter; we use a monospace font.
-        -->
-        <code class="character-width-estimator" bind:this={charWidthEstimatorEl}
-            >x</code
-        >
+        <!-- Invisible element used to measure character width for line-width calculation. -->
+        <code class="character-width-estimator" bind:this={charWidthEstimatorEl}>x</code>
 
         <!-- NOTE: That all of this is on a single line is deliberate: the pre element is whitespace/tab sensitive. -->
-        <pre><code
-                >{#if sequent?.sequent && sequent?.terms}{#key sequent}<TermTree
-                            {appState}
-                            {sequent}
-                        />
-                    {/key}{:else}<span>{"<no sequent loaded>"}</span>
-                {/if}</code
-            ></pre>
+        <pre><code>{#if sequent?.sequent && sequent?.terms}{#key sequent}<TermTree {appState} {sequent} />{/key}{:else}<span>{"<no sequent loaded>"}</span>{/if}</code></pre>
     </div>
 </div>
 

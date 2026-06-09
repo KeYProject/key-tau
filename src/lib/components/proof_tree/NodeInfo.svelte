@@ -1,10 +1,9 @@
 <script lang="ts">
     import type { NodeId, NodeTextDesc, PrintOptions } from "$lib/api";
-    import AppState from "$lib/AppState.svelte";
+    import type { AppState } from "$lib/AppState.svelte";
 
     type Props = {
         appState: AppState;
-        // ID of the node, or null if this is a virtual node.
         nodeId: NodeId | null;
         nodeName: string | null;
     };
@@ -31,24 +30,14 @@
         pruneSuccess: false,
     });
 
-    async function pruneTo(node: NodeId) {
-        state.pruning = true;
-        state.pruneError = null;
-        state.pruneSuccess = false;
+    $effect(() => {
+        if (nodeId == null) return;
 
-        try {
-            await appState.client.proofPruneTo(node);
-            state.pruneSuccess = true;
-        } catch (err: any) {
-            state.pruneError = err.toString();
-        } finally {
-            state.pruning = false;
-        }
+        state.loading = true;
+        state.sequent = null;
+        state.taclet = null;
+        state.error = null;
 
-        appState.proofTreeChanged.notify();
-    }
-
-    if (nodeId != null) {
         const options: PrintOptions = {
             unicode: false,
             width: 120,
@@ -68,6 +57,23 @@
                 state.loading = false;
                 state.error = err.toString();
             });
+    });
+
+    async function pruneTo(node: NodeId) {
+        state.pruning = true;
+        state.pruneError = null;
+        state.pruneSuccess = false;
+
+        try {
+            await appState.client.proofPruneTo(node);
+            state.pruneSuccess = true;
+        } catch (err: any) {
+            state.pruneError = err.toString();
+        } finally {
+            state.pruning = false;
+        }
+
+        appState.proofTreeChanged.notify();
     }
 </script>
 
@@ -79,9 +85,7 @@
     <div class="ctx-content">
         <div class="ctx-row">
             <div class="ctx-label">Rule</div>
-            <div class="ctx-value">
-                {nodeName ?? "-"}
-            </div>
+            <div class="ctx-value">{nodeName ?? "-"}</div>
         </div>
 
         <div class="ctx-sep"></div>
@@ -93,16 +97,13 @@
         {:else if state.error}
             <div class="ctx-mono error">{state.error}</div>
         {:else}
-            <div class="ctx-mono">
-                {state.sequent ?? "-"}
-            </div>
+            <div class="ctx-mono">{state.sequent ?? "-"}</div>
         {/if}
+
         <div class="ctx-sep"></div>
 
         {#if state.taclet != null}
-            <div class="ctx-mono">
-                {state.taclet}
-            </div>
+            <div class="ctx-mono">{state.taclet}</div>
         {/if}
 
         <button
@@ -120,9 +121,7 @@
         </button>
 
         {#if state.pruneError}
-            <div class="ctx-mono error">
-                {state.pruneError}
-            </div>
+            <div class="ctx-mono error">{state.pruneError}</div>
         {/if}
     </div>
 {/if}
@@ -180,10 +179,8 @@
             "Liberation Mono", "Courier New", monospace;
         font-size: 12px;
         line-height: 1.35;
-
         white-space: pre-wrap;
         word-break: break-word;
-
         padding: 8px 10px;
         border-radius: 10px;
         background: rgba(255, 255, 255, 0.06);

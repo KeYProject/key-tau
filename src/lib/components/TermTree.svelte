@@ -2,21 +2,23 @@
     import {
         type TermActionDesc,
         type NodeTextSpan,
+        type NodeTextDesc,
         type TermActionId,
         TermActionKind,
     } from "$lib/api";
     import RuleList from "./sequent/RuleList.svelte";
     import ContextMenu from "./ContextMenu.svelte";
 
-    let { appState, sequent } = $props();
+    type Props = {
+        appState: any;
+        sequent: NodeTextDesc;
+    };
+
+    let { appState, sequent }: Props = $props();
 
     type Span = {
         content: string;
-        // All span indices that are associated with this span.
-        // This includes all children.
-        // These should be marked when the span is hovered.
         spans: number[];
-        // The character index where the text for this span starts.
         textStart: number;
     };
 
@@ -26,28 +28,26 @@
         startIndex: number,
         textStart: number,
     ): Span[] {
-        if (!terms) return []; 
+        if (!terms) return [];
         terms.sort((a, b) => a.start - b.start);
 
         let output: Span[] = [];
-        let outerSpans = [];
-
+        let outerSpans: number[] = [];
         let pos = 0;
-        terms.forEach((term) => {
-            // Mark section between subterms.
-            if (pos != term.start) {
-                let s = seq.slice(pos, term.start);
+
+        for (const term of terms) {
+            if (pos !== term.start) {
                 outerSpans.push(output.length);
                 output.push({
-                    content: s,
+                    content: seq.slice(pos, term.start),
                     spans: [],
                     textStart: textStart + pos,
                 });
             }
 
-            let s = seq.slice(term.start, term.end);
-            if (s.length != 0) {
-                let subterms = expandTerms(
+            const s = seq.slice(term.start, term.end);
+            if (s.length !== 0) {
+                const subterms = expandTerms(
                     s,
                     term.children || [],
                     startIndex + output.length,
@@ -57,25 +57,23 @@
             }
 
             pos = term.end;
-        });
+        }
 
-        // Trailing section.
         if (pos < seq.length) {
-            let s = seq.slice(pos, seq.length);
             outerSpans.push(output.length);
             output.push({
-                content: s,
+                content: seq.slice(pos),
                 spans: [],
                 textStart: textStart + pos,
             });
         }
 
-        let endIndex = startIndex + output.length;
-        outerSpans.forEach((index) => {
+        const endIndex = startIndex + output.length;
+        for (const index of outerSpans) {
             for (let i = startIndex; i < endIndex; i++) {
                 output[index].spans.push(i);
             }
-        });
+        }
 
         return output;
     }
@@ -83,21 +81,8 @@
     const spans = expandTerms(sequent.sequent, sequent.terms, 0, 0);
     let hoveredElement = $state<number | null>(null);
 
-    function onMouseOver(index: number) {
-        hoveredElement = index;
-    }
-
-    function onMouseOut(index: number) {
-        if (hoveredElement == index) {
-            hoveredElement = null;
-        }
-    }
-
     function isMarked(index: number) {
-        if (!hoveredElement) {
-            return false;
-        }
-
+        if (hoveredElement === null) return false;
         return spans[hoveredElement].spans.includes(index);
     }
 
@@ -118,40 +103,31 @@
         open: false,
         x: 0,
         y: 0,
-        actions: {
-            taclets: [],
-            macros: [],
-            other: [],
-        },
+        actions: { taclets: [], macros: [], other: [] },
     });
+
+    function actionName(action: TermActionDesc): string {
+        if (action.displayName) return action.displayName;
+        const afterColon = action.commandId.id.split(":")[1] ?? action.commandId.id;
+        return afterColon.split(" ")[0];
+    }
 
     function onClick(event: MouseEvent, index: number) {
         const textStart = spans[index].textStart;
 
-        appState.client 
+        appState.client
             .goalActions(sequent.id, textStart)
             .then((actions: TermActionDesc[]) => {
-                console.log("actions:", JSON.stringify(actions));
-                const taclets = actions.filter(
-                    (a) => a.kind === TermActionKind.Taclet,
-                );
-                const macros = actions.filter(
-                    (a) => a.kind === TermActionKind.Macro,
-                );
-                const other = actions.filter(
-                    (a) =>
-                        a.kind != TermActionKind.Taclet &&
-                        a.kind != TermActionKind.Macro,
-                );
-
                 contextMenuState = {
                     open: true,
                     x: event.pageX,
                     y: event.pageY,
                     actions: {
-                        taclets,
-                        macros,
-                        other,
+                        taclets: actions.filter((a) => a.kind === TermActionKind.Taclet),
+                        macros: actions.filter((a) => a.kind === TermActionKind.Macro),
+                        other: actions.filter(
+                            (a) => a.kind !== TermActionKind.Taclet && a.kind !== TermActionKind.Macro,
+                        ),
                     },
                 };
             });
@@ -178,8 +154,8 @@
 <div class="tree">
     {#each spans as span, index}
         <span
-            onmouseover={(e) => onMouseOver(index)}
-            onmouseout={(e) => onMouseOut(index)}
+            onmouseover={() => (hoveredElement = index)}
+            onmouseout={() => { if (hoveredElement === index) hoveredElement = null; }}
             onclick={(e) => onClick(e, index)}
             class:span-hover={isMarked(index)}
         >
@@ -198,21 +174,22 @@
                 name={"Taclet"}
                 actions={contextMenuState.actions.taclets}
                 onApply={(action) => applyAction(action.commandId)}
+                {actionName}
             />
             <RuleList
                 name={"Macros"}
                 actions={contextMenuState.actions.macros}
                 onApply={(action) => applyAction(action.commandId)}
+                {actionName}
             />
             <RuleList
                 name={"Other"}
                 actions={contextMenuState.actions.other}
                 onApply={(action) => applyAction(action.commandId)}
+                {actionName}
             />
         </div>
     </ContextMenu>
-
-    {#if contextMenuState.open}{/if}
 </div>
 
 <style>
@@ -225,6 +202,7 @@
         word-wrap: break-word;
         overflow-wrap: break-word;
     }
+
     .tree span {
         display: inline;
         white-space: pre-wrap;

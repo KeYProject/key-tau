@@ -5,9 +5,10 @@
         name: string;
         actions: TermActionDesc[];
         onApply: (action: TermActionDesc) => void;
+        actionName: (action: TermActionDesc) => string;
     };
 
-    const { name, actions, onApply }: Props = $props();
+    const { name, actions, onApply, actionName }: Props = $props();
 </script>
 
 {#if actions.length > 0}
@@ -16,9 +17,7 @@
         <ul>
             {#each actions as action}
                 <li>
-                    <button onclick={() => onApply(action)}
-                        >{action.displayName}</button
-                    >
+                    <button onclick={() => onApply(action)}>{actionName(action)}</button>
                 </li>
             {/each}
         </ul>
