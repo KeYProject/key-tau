@@ -91,6 +91,32 @@
         }
     }
 
+    // ── Copy to clipboard ───────────────────────────────────────────────────
+
+    let justCopied = $state(false);
+    let _copiedTimer: ReturnType<typeof setTimeout> | null = null;
+
+    async function copySequent() {
+        const text = sequent?.sequent;
+        if (!text) return;
+        try {
+            await navigator.clipboard.writeText(text);
+        } catch {
+            // Fallback for webviews without clipboard API permission.
+            const ta = document.createElement("textarea");
+            ta.value = text;
+            ta.style.position = "fixed";
+            ta.style.opacity = "0";
+            document.body.appendChild(ta);
+            ta.select();
+            document.execCommand("copy");
+            ta.remove();
+        }
+        justCopied = true;
+        if (_copiedTimer !== null) clearTimeout(_copiedTimer);
+        _copiedTimer = setTimeout(() => { justCopied = false; _copiedTimer = null; }, 1200);
+    }
+
     // ── Sequent fetching ────────────────────────────────────────────────────
 
     async function fetchSequent(client: Client, node: NodeId, w: number): Promise<NodeTextDesc> {
@@ -137,9 +163,24 @@
 <div class="sequent-container">
     <div class="sequent-header">
         <h3>Sequent</h3>
-        {#if !showSearch}
-            <button class="search-open-btn" onclick={openSearch} title="Search ({kbd('mod+F')})">⌕</button>
-        {/if}
+        <div class="header-btns">
+            <button
+                class="search-open-btn"
+                onclick={copySequent}
+                disabled={!sequent?.sequent}
+                title="Copy sequent to clipboard"
+            >
+                {#if justCopied}✓{:else}
+                    <svg class="copy-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4">
+                        <rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/>
+                        <path d="M10.5 5.5V4A1.5 1.5 0 0 0 9 2.5H4A1.5 1.5 0 0 0 2.5 4v5A1.5 1.5 0 0 0 4 10.5h1.5"/>
+                    </svg>
+                {/if}
+            </button>
+            {#if !showSearch}
+                <button class="search-open-btn" onclick={openSearch} title="Search ({kbd('mod+F')})">⌕</button>
+            {/if}
+        </div>
     </div>
 
     {#if showSearch}
@@ -192,7 +233,16 @@
         margin: 0;
     }
 
+    .header-btns {
+        display: flex;
+        align-items: center;
+        gap: 2px;
+    }
+
     .search-open-btn {
+        display: flex;
+        align-items: center;
+        justify-content: center;
         background: transparent;
         border: none;
         color: var(--c-text);
@@ -202,11 +252,23 @@
         padding: 2px 6px;
         border-radius: 4px;
         line-height: 1;
+        min-width: 24px;
+        height: 22px;
     }
 
-    .search-open-btn:hover {
+    .search-open-btn:hover:not(:disabled) {
         opacity: 1;
         background: var(--c-hover-bg);
+    }
+
+    .search-open-btn:disabled {
+        opacity: 0.2;
+        cursor: default;
+    }
+
+    .copy-icon {
+        width: 13px;
+        height: 13px;
     }
 
     .search-bar {
