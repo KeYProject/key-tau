@@ -360,9 +360,10 @@ export type TermActionDesc = {
 };
 
 export type TermActionId = {
-    nodeId: NodeId;
+    nodeTextId: NodeTextId;
     pio: string;
     id: string;
+    caretPos: number;
 };
 
 export enum TermActionKind {
