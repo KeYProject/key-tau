@@ -77,7 +77,8 @@
             <!-- ── Content: render the active section component ── -->
             <div class="content">
                 {#if drafts[activeId]}
-                    <svelte:component this={activeSec.component} draft={drafts[activeId]} />
+                    {@const C = activeSec.component}
+                    <C draft={drafts[activeId]} />
                 {/if}
             </div>
         </div>
