@@ -1,5 +1,6 @@
 <script lang="ts">
-    import { onMount } from "svelte";
+    import { onMount, onDestroy } from "svelte";
+    import { listen, type UnlistenFn } from "@tauri-apps/api/event";
     import Header from "$lib/components/header/Header.svelte";
     import StatusBar from "$lib/components/StatusBar.svelte";
     import { Client, type ConnectionConfig, type NodeId, type NodeStatus } from "$lib/api";
@@ -21,14 +22,20 @@
         type SequentTab,
     } from "$lib/sequentTabs";
 
+    const client = new Client();
+
     let appState: AppState = $state({
-        client: new Client(),
+        client,
         proof: null,
         active_node: null,
         active_node_status: null,
+        serverStatus: "disconnected",
         proofTreeChanged: new ReactiveSignal(),
         capabilities: getBackend($preferences.flavor).capabilities,
     });
+
+    // Keep serverStatus in sync whenever the Client connection state changes.
+    client.onStatusChange = (status) => { appState.serverStatus = status; };
 
     let errorState: string | null = $state(null);
     let showPreferencesDialog = $state(false);
@@ -189,14 +196,30 @@
     }
 
     // Re-apply saved preferences on startup.
-    onMount(() => {
+    let unlistenStatus: UnlistenFn | null = null;
+
+    onMount(async () => {
         const p = $preferences;
         // Always call applyConnection so Client stores the config.
         // For TCP this establishes the connection immediately.
         // For local this only stores the config; the server starts lazily
         // when the first proof file is loaded (via Client.load → ensureServerStarted).
         applyConnection(p.connection);
+
+        // Listen for server disconnect events emitted by the Rust backend.
+        unlistenStatus = await listen<{ connected: boolean; reason?: string }>(
+            "prover:status",
+            (event) => {
+                if (event.payload.connected) {
+                    appState.serverStatus = "connected";
+                } else {
+                    appState.serverStatus = "disconnected";
+                }
+            },
+        );
     });
+
+    onDestroy(() => { unlistenStatus?.(); });
 </script>
 
 <div class="app">
@@ -276,7 +299,7 @@
         </div>
     </div>
 
-    <StatusBar {appState} />
+    <StatusBar {appState} onReconnect={applyConnection} />
 </div>
 
 <style>

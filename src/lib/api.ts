@@ -9,6 +9,9 @@ export type ConnectionConfig =
     | { type: "local" }
     | { type: "tcp"; host: string; port: number };
 
+/** Observable connection state of the backend server. */
+export type ServerStatus = "disconnected" | "connecting" | "connected";
+
 export class Client {
     private _flavor: BackendFlavor = "key-rust";
     private _config: ConnectionConfig = { type: "local" };
@@ -18,6 +21,19 @@ export class Client {
      * is started when the user changes connection settings.
      */
     private _serverStarted = false;
+
+    /**
+     * Optional callback invoked whenever the connection status changes.
+     * Wire this to update AppState.serverStatus from +page.svelte.
+     */
+    public onStatusChange: ((status: ServerStatus) => void) | null = null;
+
+    private _setStatus(s: ServerStatus) {
+        this.onStatusChange?.(s);
+    }
+
+    /** The currently stored connection config (may be stale if not yet applied). */
+    public get config(): ConnectionConfig { return this._config; }
 
     /** Update the active backend flavor (call whenever preferences change). */
     public setFlavor(flavor: BackendFlavor): void {
@@ -38,8 +54,13 @@ export class Client {
         this._config = config;
         this._serverStarted = false;
         if (config.type === "tcp") {
+            this._setStatus("connecting");
             await invoke("connect", { config });
             this._serverStarted = true;
+            this._setStatus("connected");
+        } else {
+            // Local: stays disconnected until first load().
+            this._setStatus("disconnected");
         }
     }
 
@@ -50,13 +71,15 @@ export class Client {
      */
     private async ensureServerStarted(): Promise<void> {
         if (!this._serverStarted) {
+            this._setStatus("connecting");
             await invoke("connect", { config: this._config });
             this._serverStarted = true;
+            this._setStatus("connected");
         }
     }
 
     async send(method: string, payload: any): Promise<any> {
-        let resp: any = await invoke("send_msg", {
+        const resp: any = await invoke("send_msg", {
             method: method,
             params: payload,
         });
@@ -64,11 +87,16 @@ export class Client {
         console.debug(resp);
 
         if (resp.error) {
-            let err = new ApiError();
-            err.code = resp.error.code;
-            err.data = resp.error.data;
+            const err = new ApiError();
+            err.code    = resp.error.code;
+            err.data    = resp.error.data ?? "";
             err.message = resp.error.message;
-            err.method = method;
+            err.method  = method;
+            // Connection errors mean we're no longer connected.
+            if (err.isConnectionError()) {
+                this._serverStarted = false;
+                this._setStatus("disconnected");
+            }
             throw err;
         }
 
@@ -176,15 +204,29 @@ export class Client {
     }
 }
 
-//Custom error class for API errors
-class ApiError {
-    code: number = 0;
-    data: string = "";
-    message: string = "";
-    method: string = "";
+/** Represents a JSON-RPC or connection-layer error returned by the server. */
+export class ApiError extends Error {
+    code:    number = 0;
+    data:    string = "";
+    method:  string = "";
 
-    public toString(): string {
-        return `${this.message} (Code ${this.code}) while calling ${this.method}:\n${this.data}`;
+    /** True for transport-level errors (server not running, connection lost, etc.). */
+    isConnectionError(): boolean {
+        return this.code === -32000 || this.code === -32001;
+    }
+
+    /** Human-readable summary suitable for display in the UI. */
+    userMessage(): string {
+        if (this.code === -32000) return "Server is not running. Open a proof file to start it.";
+        if (this.code === -32001) return "Lost connection to the server.";
+        if (this.message) return this.message;
+        return "An unknown server error occurred.";
+    }
+
+    toString(): string {
+        const where_ = this.method ? ` (${this.method})` : "";
+        const detail = this.data   ? `\n${this.data}`    : "";
+        return `${this.userMessage()}${where_}${detail}`;
     }
 }
 

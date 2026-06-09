@@ -1,13 +1,17 @@
 <script lang="ts">
     import { onMount } from "svelte";
     import type { AppState } from "$lib/AppState.svelte.ts";
+    import type { ConnectionConfig } from "$lib/api";
 
-    type Props = { appState: AppState };
-    let { appState }: Props = $props();
+    type Props = {
+        appState: AppState;
+        onReconnect: (config: ConnectionConfig) => void;
+    };
+    let { appState, onReconnect }: Props = $props();
 
+    // ── Zoom ─────────────────────────────────────────────────────────────────
     const FONT_KEY = "keyui.fontScale";
     let fontScale = $state(1);
-
     const zoomPercent = $derived(Math.round(fontScale * 100));
 
     function applyFontScale(scale: number) {
@@ -20,24 +24,39 @@
         applyFontScale(fontScale);
     }
 
-    function resetZoom() {
-        setFontScale(1);
-    }
-
     onMount(() => {
         const raw = localStorage.getItem(FONT_KEY);
         const n = raw ? Number(raw) : 1;
         fontScale = Number.isFinite(n) ? n : 1;
         applyFontScale(fontScale);
     });
+
+    // ── Server status ─────────────────────────────────────────────────────────
+    const STATUS_LABELS: Record<string, string> = {
+        connected:    "Server connected",
+        connecting:   "Connecting…",
+        disconnected: "Server disconnected",
+    };
+
+    function reconnect() {
+        onReconnect(appState.client.config);
+    }
 </script>
 
 <footer class="status-bar">
     <div class="status-left">
+        <!-- Server liveness indicator -->
+        <div class="server-status" title={STATUS_LABELS[appState.serverStatus] ?? appState.serverStatus}>
+            <span class="dot dot-{appState.serverStatus}"></span>
+            <span class="status-text">{STATUS_LABELS[appState.serverStatus] ?? appState.serverStatus}</span>
+            {#if appState.serverStatus === "disconnected"}
+                <button class="reconnect-btn" onclick={reconnect}>Reconnect</button>
+            {/if}
+        </div>
+
         {#if appState.proof}
+            <span class="sep">·</span>
             <span class="status-item">{appState.proof.proofId}</span>
-        {:else}
-            <span class="status-item muted">No proof loaded</span>
         {/if}
     </div>
 
@@ -46,7 +65,7 @@
             <button class="zoom-btn" onclick={() => setFontScale(fontScale - 0.05)} title="Zoom out">−</button>
             <!-- svelte-ignore a11y_click_events_have_key_events -->
             <!-- svelte-ignore a11y_no_static_element_interactions -->
-            <span class="zoom-label" onclick={resetZoom} title="Reset zoom">{zoomPercent}%</span>
+            <span class="zoom-label" onclick={() => setFontScale(1)} title="Reset zoom">{zoomPercent}%</span>
             <button class="zoom-btn" onclick={() => setFontScale(fontScale + 0.05)} title="Zoom in">+</button>
             <input
                 class="zoom-slider"
@@ -80,8 +99,9 @@
     .status-left {
         display: flex;
         align-items: center;
-        gap: 12px;
+        gap: 8px;
         min-width: 0;
+        flex: 1;
     }
 
     .status-right {
@@ -91,17 +111,65 @@
         flex-shrink: 0;
     }
 
+    /* ── Server status ── */
+    .server-status {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        flex-shrink: 0;
+    }
+
+    .dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        flex-shrink: 0;
+        transition: background-color 300ms ease;
+    }
+
+    .dot-connected    { background: #50c878; box-shadow: 0 0 4px rgba(80,200,120,0.6); }
+    .dot-connecting   { background: #f0a040; animation: pulse 1s ease-in-out infinite; }
+    .dot-disconnected { background: #888; }
+
+    @keyframes pulse {
+        0%, 100% { opacity: 1; }
+        50%       { opacity: 0.35; }
+    }
+
+    .status-text {
+        opacity: 0.55;
+        font-size: 11px;
+        white-space: nowrap;
+    }
+
+    .reconnect-btn {
+        padding: 1px 7px;
+        background: transparent;
+        border: 1px solid var(--c-border);
+        border-radius: 4px;
+        color: var(--c-text);
+        font-size: 11px;
+        cursor: pointer;
+        opacity: 0.7;
+        white-space: nowrap;
+    }
+
+    .reconnect-btn:hover { opacity: 1; background: var(--c-hover-bg); }
+
+    .sep {
+        opacity: 0.25;
+        font-size: 14px;
+    }
+
     .status-item {
-        opacity: 0.8;
+        opacity: 0.6;
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
+        min-width: 0;
     }
 
-    .status-item.muted {
-        opacity: 0.4;
-    }
-
+    /* ── Zoom ── */
     .zoom-control {
         display: flex;
         align-items: center;
@@ -125,11 +193,7 @@
         opacity: 0.7;
     }
 
-    .zoom-btn:hover {
-        opacity: 1;
-        border-color: var(--c-border-hover);
-        background: var(--c-hover-bg);
-    }
+    .zoom-btn:hover { opacity: 1; border-color: var(--c-border-hover); background: var(--c-hover-bg); }
 
     .zoom-label {
         width: 38px;
@@ -140,9 +204,7 @@
         user-select: none;
     }
 
-    .zoom-label:hover {
-        opacity: 1;
-    }
+    .zoom-label:hover { opacity: 1; }
 
     .zoom-slider {
         width: 80px;

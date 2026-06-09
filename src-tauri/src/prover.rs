@@ -9,7 +9,7 @@ use futures::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use futures::{select, FutureExt};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use tauri::State;
+use tauri::{Emitter, State};
 use thiserror::Error;
 use tokio::sync::{mpsc, oneshot};
 
@@ -69,52 +69,106 @@ pub async fn send_msg(
     let tx = state.prover.lock().unwrap().sender.clone();
 
     let Some(tx) = tx else {
-        return Ok(rpc_error("Server not connected"));
+        return Ok(rpc_error(-32000, "Server not connected"));
     };
 
     let (resp_tx, resp_rx) = oneshot::channel();
 
-    // If the worker has already exited the receiver is gone — surface as an error.
     if tx.send((method, params, resp_tx)).is_err() {
-        return Ok(rpc_error("Server connection lost"));
+        // Worker has exited — clear the dead sender so future calls get
+        // "not connected" rather than another "connection lost".
+        state.prover.lock().unwrap().sender = None;
+        return Ok(rpc_error(-32001, "Server connection lost"));
     }
 
     match resp_rx.await {
         Ok(resp) => Ok(resp),
-        Err(_) => Ok(rpc_error("Server disconnected while waiting for response")),
+        Err(_) => Ok(rpc_error(-32001, "Server disconnected while waiting for response")),
     }
 }
 
 /// Build a JSON-RPC error response that the frontend Client will throw as ApiError.
-fn rpc_error(msg: &str) -> Value {
+fn rpc_error(code: i64, msg: &str) -> Value {
     json!({
         "jsonrpc": "2.0",
         "id": null,
-        "error": { "code": -32000, "message": msg }
+        "error": { "code": code, "message": msg }
     })
 }
 
 /// Replace the active prover connection.
-/// The previous child process (if any) is killed before the new one starts.
+/// Spawns the server, then blocks (asynchronously) until the server responds
+/// to a `meta/version` ping — so by the time this command returns the server
+/// is actually ready to handle requests.
 #[tauri::command]
 pub async fn connect(
+    app: tauri::AppHandle,
     state: State<'_, crate::State>,
     config: ConnectionConfig,
 ) -> Result<(), String> {
     log::info!("Connecting: {:?}", config);
-    let (sender, child) = start_prover(config).map_err(|e| e.to_string())?;
+    let (sender, child) = start_prover(config, app.clone()).map_err(|e| e.to_string())?;
+
+    // Wait until the server actually processes a ping.
+    // This is critical for local mode: the JVM can take several seconds to
+    // start up, and sending a real request before it's ready causes a race.
+    wait_for_server(&sender).await.map_err(|e| e.to_string())?;
+
+    app.emit("prover:status", json!({ "connected": true })).ok();
+
     let mut guard = state.prover.lock().unwrap();
     guard.sender = Some(sender);
-    guard._child = child;  // old KillOnDrop is dropped here, killing the previous process
+    guard._child = child; // old KillOnDrop is dropped here, killing any previous process
     Ok(())
+}
+
+/// Send `meta/version` pings until the server responds (or we give up).
+/// This guards against the JVM startup race: the process is alive but the
+/// JSON-RPC layer isn't listening yet.
+async fn wait_for_server(
+    tx: &mpsc::UnboundedSender<Msg>,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    use tokio::time::{sleep, timeout, Duration};
+
+    const MAX_ATTEMPTS: u32 = 60;   // 30 seconds total
+    const PING_TIMEOUT: Duration = Duration::from_millis(2_000);
+    const RETRY_DELAY: Duration  = Duration::from_millis(500);
+
+    for attempt in 0..MAX_ATTEMPTS {
+        if attempt > 0 {
+            sleep(RETRY_DELAY).await;
+        }
+
+        let (resp_tx, resp_rx) = oneshot::channel::<Value>();
+        if tx.send(("meta/version".to_string(), Value::Null, resp_tx)).is_err() {
+            return Err("Server process exited during startup".into());
+        }
+
+        match timeout(PING_TIMEOUT, resp_rx).await {
+            // Got a valid JSON-RPC envelope (result or error both count as "alive")
+            Ok(Ok(resp)) if resp.get("result").is_some() || resp.get("error").is_some() => {
+                log::info!("Server ready (attempt {})", attempt + 1);
+                return Ok(());
+            }
+            // Worker dropped the oneshot — process has already exited
+            Ok(Err(_)) => {
+                return Err("Server process exited during startup".into());
+            }
+            // Timeout or unexpected response shape — retry
+            _ => {
+                log::debug!("Waiting for server… attempt {}", attempt + 1);
+            }
+        }
+    }
+
+    Err(format!("Server did not become ready within {} seconds", MAX_ATTEMPTS / 2).into())
 }
 
 // ── Prover startup ─────────────────────────────────────────────────────────
 
-/// Spawn the appropriate background worker and return the sender half of the
-/// message channel together with an optional child-process guard.
 fn start_prover(
     config: ConnectionConfig,
+    app: tauri::AppHandle,
 ) -> Result<(mpsc::UnboundedSender<Msg>, Option<KillOnDrop>), Box<dyn std::error::Error>> {
     let (tx, rx) = mpsc::unbounded_channel::<Msg>();
 
@@ -142,10 +196,12 @@ fn start_prover(
                     let reader = Reader::new(stdout);
                     if let Err(e) = run_loop(reader, writer, rx).await {
                         log::warn!("Local prover worker exited: {}", e);
-                        // Do NOT call process::exit — the Tauri app keeps running.
-                        // Subsequent send_msg calls will fail gracefully because the
-                        // channel receiver has been dropped.
                     }
+                    // Notify the frontend regardless of how the worker ended.
+                    app.emit("prover:status", json!({
+                        "connected": false,
+                        "reason": "Server process has stopped"
+                    })).ok();
                 });
             });
 
@@ -157,6 +213,15 @@ fn start_prover(
                 async_io::block_on(async move {
                     if let Err(e) = run_tcp(&host, port, rx).await {
                         log::warn!("TCP prover worker exited: {}", e);
+                        app.emit("prover:status", json!({
+                            "connected": false,
+                            "reason": format!("TCP connection closed: {}", e)
+                        })).ok();
+                    } else {
+                        app.emit("prover:status", json!({
+                            "connected": false,
+                            "reason": "TCP connection closed"
+                        })).ok();
                     }
                 });
             });
