@@ -43,7 +43,7 @@ export const DEFAULT_PREFS: Preferences = {
     fonts: {
         global:  { family: "system-ui, -apple-system, sans-serif", size: 14 },
         tree:    { useOverride: true,  font: { family: "system-ui, -apple-system, sans-serif", size: 13 } },
-        sequent: { useOverride: true,  font: { family: "ui-monospace, monospace", size: 14 } },
+        sequent: { useOverride: true,  font: { family: "monospace", size: 14 } },
         goals:   { useOverride: false, font: { family: "system-ui, -apple-system, sans-serif", size: 13 } },
     },
 };

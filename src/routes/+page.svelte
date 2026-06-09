@@ -2,17 +2,22 @@
     import { onMount } from "svelte";
     import Header from "$lib/components/header/Header.svelte";
     import StatusBar from "$lib/components/StatusBar.svelte";
-    import { Client, type ConnectionConfig } from "$lib/api";
+    import { Client, type ConnectionConfig, type NodeId } from "$lib/api";
     import ProofTree from "$lib/main/ProofTree.svelte";
     import GoalsPanel from "$lib/main/GoalsPanel.svelte";
-    import Sequent from "$lib/main/Sequent.svelte";
     import Panel from "$lib/main/Panel.svelte";
     import Modal from "$lib/Modal.svelte";
     import AutoProofButton from "$lib/AutoProofButton.svelte";
     import PreferencesDialog from "$lib/components/PreferencesDialog.svelte";
+    import SequentPane from "$lib/components/SequentPane.svelte";
     import type { AppState } from "$lib/AppState.svelte";
     import { ReactiveSignal } from "$lib/reactive";
     import { preferences, effectiveFont } from "$lib/preferences";
+    import {
+        makeDefaultColumns,
+        type SequentColumn,
+        type SequentTab,
+    } from "$lib/sequentTabs";
 
     let appState: AppState = $state({
         client: new Client(),
@@ -23,6 +28,61 @@
 
     let errorState: string | null = $state(null);
     let showPreferencesDialog = $state(false);
+
+    // ── Sequent tab / column state ────────────────────────────────────────────
+    let sequentColumns = $state<SequentColumn[]>(makeDefaultColumns());
+
+    function openInTab(nodeId: NodeId, label: string) {
+        // Add a new pinned tab to the first column and make it active.
+        const col = sequentColumns[0];
+        const newTab: SequentTab = { id: `tab-${Date.now()}`, nodeId, label };
+        col.tabs.push(newTab);
+        col.activeTabId = newTab.id;
+    }
+
+    function openInSplit(nodeId: NodeId, label: string) {
+        // Add a new column with a single pinned tab.
+        const newTab: SequentTab = { id: `tab-${Date.now()}`, nodeId, label };
+        const newCol: SequentColumn = {
+            id: `col-${Date.now()}`,
+            tabs: [newTab],
+            activeTabId: newTab.id,
+        };
+        sequentColumns.push(newCol);
+    }
+
+    function closeTab(colId: string, tabId: string) {
+        const colIdx = sequentColumns.findIndex((c) => c.id === colId);
+        if (colIdx === -1) return;
+        const col = sequentColumns[colIdx];
+
+        if (col.tabs.length === 1) {
+            // Last tab in this column — close the column instead (only if others exist).
+            if (sequentColumns.length > 1) sequentColumns.splice(colIdx, 1);
+            return;
+        }
+
+        const tabIdx = col.tabs.findIndex((t) => t.id === tabId);
+        if (tabIdx === -1) return;
+
+        col.tabs.splice(tabIdx, 1);
+
+        // If we just removed the active tab, activate the nearest remaining one.
+        if (col.activeTabId === tabId) {
+            col.activeTabId = col.tabs[Math.min(tabIdx, col.tabs.length - 1)].id;
+        }
+    }
+
+    function closeColumn(colId: string) {
+        if (sequentColumns.length <= 1) return;
+        const idx = sequentColumns.findIndex((c) => c.id === colId);
+        if (idx !== -1) sequentColumns.splice(idx, 1);
+    }
+
+    function setActiveTab(colId: string, tabId: string) {
+        const col = sequentColumns.find((c) => c.id === colId);
+        if (col) col.activeTabId = tabId;
+    }
 
     // ── Apply global font preferences to :root ───────────────────────────────
     $effect(() => {
@@ -89,16 +149,29 @@
             style="--pane-font-size: {treeFont.size}px; --pane-font-family: {treeFont.family};"
         >
             <Panel>
-                <ProofTree {appState} />
+                <ProofTree
+                    {appState}
+                    onOpenInTab={openInTab}
+                    onOpenInSplit={openInSplit}
+                />
             </Panel>
         </div>
+
+        <!-- Sequent area: one or more side-by-side columns, each with tabs -->
         <div
-            class="pane pane-sequent"
+            class="pane pane-sequent-area"
             style="--pane-font-size: {sequentFont.size}px; --pane-font-family: {sequentFont.family};"
         >
-            <Panel>
-                <Sequent {appState} />
-            </Panel>
+            {#each sequentColumns as col (col.id)}
+                <SequentPane
+                    column={col}
+                    {appState}
+                    showClose={sequentColumns.length > 1}
+                    onTabClose={(tabId) => closeTab(col.id, tabId)}
+                    onColumnClose={() => closeColumn(col.id)}
+                    onActivate={(tabId) => setActiveTab(col.id, tabId)}
+                />
+            {/each}
         </div>
         <div
             class="pane pane-goals"
@@ -147,9 +220,9 @@
         min-height: 0;
     }
 
-    .pane-tree    { flex: 2; }
-    .pane-sequent { flex: 7; }
-    .pane-goals   { flex: 2; }
+    .pane-tree         { flex: 2; }
+    .pane-sequent-area { flex: 7; display: flex; gap: 8px; }
+    .pane-goals        { flex: 2; }
 
     .error-pre {
         display: flex;

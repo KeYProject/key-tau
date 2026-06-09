@@ -2,7 +2,16 @@
     import TermTree from "$lib/components/TermTree.svelte";
     import type { Client, NodeId, NodeTextDesc, PrintOptions } from "../api";
 
-    let { appState } = $props();
+    type Props = {
+        appState: any;
+        /** When set, display this node instead of following appState.active_node. */
+        pinnedNodeId?: NodeId | null;
+    };
+
+    let { appState, pinnedNodeId = null }: Props = $props();
+
+    /** The node whose sequent we display: pinned takes priority over active selection. */
+    const effectiveNodeId = $derived(pinnedNodeId ?? appState.active_node);
 
     let sequent = $state<NodeTextDesc | null>(null);
     let width = $state(120);
@@ -104,9 +113,9 @@
     });
 
     $effect(() => {
-        if (appState.proof == null || appState.active_node == null) return;
+        if (appState.proof == null || effectiveNodeId == null) return;
 
-        fetchSequent(appState.client, appState.active_node, width)
+        fetchSequent(appState.client, effectiveNodeId, width)
             .then((seq) => {
                 sequent = seq;
             })
@@ -273,10 +282,17 @@
     pre {
         margin: 0;
         white-space: pre;
+        /* Ensure formula content always uses the pane's configured font (or falls
+           back to monospace — matching UA behaviour).  Without this, Panel's
+           font-family would cascade here as whatever the global pane setting is,
+           which could be a proportional face and break the character-width
+           measurement used for line-wrapping. */
+        font-family: var(--pane-font-family, monospace);
     }
 
     code {
         display: block;
+        font-family: var(--pane-font-family, monospace);
     }
 
     .character-width-estimator {

@@ -3,7 +3,18 @@
     import ContextMenu from "$lib/components/ContextMenu.svelte";
     import NodeInfo from "$lib/components/proof_tree/NodeInfo.svelte";
 
-    let { appState } = $props();
+    type Props = {
+        appState: any;
+        onOpenInTab?: (nodeId: NodeId, label: string) => void;
+        onOpenInSplit?: (nodeId: NodeId, label: string) => void;
+    };
+
+    let { appState, onOpenInTab, onOpenInSplit }: Props = $props();
+
+    function nodeTabLabel(node: TreeNodeDesc): string {
+        const name = node.name.length > 20 ? node.name.slice(0, 18) + '…' : node.name;
+        return `#${node.id.nodeId} ${name}`;
+    }
 
     // ── Types ──────────────────────────────────────────────────────────────
 
@@ -389,6 +400,28 @@
             nodeId={ctxMenu.node?.id ?? null}
             nodeName={ctxMenu.node?.name ?? null}
         />
+        {#if ctxMenu.node}
+            <div class="ctx-open-actions">
+                <button
+                    class="ctx-open-btn"
+                    onclick={() => {
+                        onOpenInTab?.(ctxMenu.node!.id, nodeTabLabel(ctxMenu.node!));
+                        ctxMenu.open = false;
+                    }}
+                >
+                    <span class="ctx-open-icon">⊕</span> Open in New Tab
+                </button>
+                <button
+                    class="ctx-open-btn"
+                    onclick={() => {
+                        onOpenInSplit?.(ctxMenu.node!.id, nodeTabLabel(ctxMenu.node!));
+                        ctxMenu.open = false;
+                    }}
+                >
+                    <span class="ctx-open-icon">⧉</span> Open in New Split
+                </button>
+            </div>
+        {/if}
     </div>
 </ContextMenu>
 
@@ -642,5 +675,43 @@
         min-width: 260px;
         max-width: 420px;
         padding: 10px 12px;
+    }
+
+    /* ── "Open in …" action strip ── */
+    .ctx-open-actions {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        padding-top: 8px;
+        margin-top: 6px;
+        border-top: 1px solid var(--c-border);
+    }
+
+    .ctx-open-btn {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        width: 100%;
+        padding: 6px 10px;
+        border-radius: 6px;
+        border: 1px solid var(--c-border);
+        background: transparent;
+        color: var(--c-text);
+        font-size: 12px;
+        font-weight: 500;
+        cursor: pointer;
+        text-align: left;
+        transition: background 80ms ease, border-color 80ms ease;
+    }
+
+    .ctx-open-btn:hover {
+        background: var(--c-hover-bg);
+        border-color: var(--c-border-hover);
+    }
+
+    .ctx-open-icon {
+        font-size: 13px;
+        opacity: 0.7;
+        flex-shrink: 0;
     }
 </style>
