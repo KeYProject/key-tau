@@ -1,6 +1,6 @@
 <script lang="ts">
     import type { StrategyOptions } from "./api";
-    import type { AppState } from "./AppState.svelte";
+    import type { AppState } from "./AppState.svelte.ts";
 
     type Props = {
         appState: AppState;

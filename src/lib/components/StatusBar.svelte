@@ -1,6 +1,6 @@
 <script lang="ts">
     import { onMount } from "svelte";
-    import type { AppState } from "$lib/AppState.svelte";
+    import type { AppState } from "$lib/AppState.svelte.ts";
 
     type Props = { appState: AppState };
     let { appState }: Props = $props();

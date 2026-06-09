@@ -3,7 +3,7 @@
     import Menu from "./Menu.svelte";
     import FilePicker from "./FilePicker.svelte";
     import { save } from "@tauri-apps/plugin-dialog";
-    import type { AppState } from "$lib/AppState.svelte";
+    import type { AppState } from "$lib/AppState.svelte.ts";
 
     const RECENT_KEY = "keyui.recentFiles";
     const MAX_RECENT = 10;

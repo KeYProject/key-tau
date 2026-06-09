@@ -272,10 +272,8 @@
         return null;
     }
 
-    const waker = appState.proofTreeChanged.subscribe();
-
     $effect(() => {
-        $waker;
+        appState.proofTreeChanged.count; // re-run whenever notify() is called
         if (appState.proof == null) {
             nodes = [];
             return;

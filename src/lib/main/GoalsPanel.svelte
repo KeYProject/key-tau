@@ -7,9 +7,6 @@
     let openGoals = $state<NodeDesc[]>([]);
     let loading   = $state(false);
 
-    // Rerun whenever the proof tree changes (rule applied, auto-proof, etc.).
-    const proofTreeWaker = appState.proofTreeChanged.subscribe();
-
     /**
      * Collect all leaf nodes from the NodeDesc tree returned by proofGoals.
      * When called with onlyOpened=true the server already filters to open goals,
@@ -36,7 +33,7 @@
     }
 
     $effect(() => {
-        $proofTreeWaker; // rerun when proof tree changes
+        appState.proofTreeChanged.count; // re-run whenever notify() is called
         reload();
     });
 

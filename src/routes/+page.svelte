@@ -11,8 +11,8 @@
     import PreferencesDialog from "$lib/components/PreferencesDialog.svelte";
     import SequentPane from "$lib/components/SequentPane.svelte";
     import ResizeHandle from "$lib/components/ResizeHandle.svelte";
-    import type { AppState } from "$lib/AppState.svelte";
-    import { ReactiveSignal } from "$lib/reactive";
+    import type { AppState } from "$lib/AppState.svelte.ts";
+    import { ReactiveSignal } from "$lib/reactive.svelte";
     import { preferences, effectiveFont } from "$lib/preferences";
     import { getBackend } from "$lib/backends/registry";
     import {
