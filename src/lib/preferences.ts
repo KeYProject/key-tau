@@ -1,5 +1,6 @@
 import { writable } from "svelte/store";
 import type { ConnectionConfig } from "./api";
+import type { BackendFlavor } from "./backend";
 
 // ── Font preset options ──────────────────────────────────────────────────────
 
@@ -28,6 +29,8 @@ export type PaneFont = {
 
 export type Preferences = {
     connection: ConnectionConfig;
+    /** Which server backend to connect to. Determines capability flags and response normalisation. */
+    flavor: BackendFlavor;
     fonts: {
         global: FontConfig;
         tree: PaneFont;
@@ -40,6 +43,7 @@ export type Preferences = {
 
 export const DEFAULT_PREFS: Preferences = {
     connection: { type: "local" },
+    flavor: "key-rust",
     fonts: {
         global:  { family: "system-ui, -apple-system, sans-serif", size: 14 },
         tree:    { useOverride: true,  font: { family: "system-ui, -apple-system, sans-serif", size: 13 } },
@@ -61,6 +65,7 @@ function loadPrefs(): Preferences {
             return {
                 ...DEFAULT_PREFS,
                 ...saved,
+                flavor: (saved.flavor as BackendFlavor | undefined) ?? DEFAULT_PREFS.flavor,
                 fonts: {
                     ...DEFAULT_PREFS.fonts,
                     ...(saved.fonts ?? {}),

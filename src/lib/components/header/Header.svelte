@@ -109,6 +109,7 @@
                             {/each}
                         {/if}
                         <li class="separator"></li>
+                        {#if appState.capabilities.hasSave}
                         <li>
                             <button
                                 class="dropdown-btn"
@@ -119,6 +120,7 @@
                                 <span class="menu-shortcut">⌘S</span>
                             </button>
                         </li>
+                        {/if}
                         <li class="separator"></li>
                         <li>
                             <button

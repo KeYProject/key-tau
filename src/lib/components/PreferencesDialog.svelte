@@ -2,6 +2,11 @@
     import Modal from "$lib/Modal.svelte";
     import { preferences, FONT_FAMILIES, type Preferences } from "$lib/preferences";
     import type { ConnectionConfig } from "$lib/api";
+    import {
+        type BackendFlavor,
+        BACKEND_LABELS,
+        BACKEND_DESCRIPTIONS,
+    } from "$lib/backend";
 
     type Props = {
         open: boolean;
@@ -15,6 +20,15 @@
     type Tab = "server" | "fonts";
     let activeTab = $state<Tab>("server");
 
+    // ── Backend flavor ────────────────────────────────────────────────────────
+    let draftFlavor = $state<BackendFlavor>("key-rust");
+
+    const FLAVOR_OPTIONS: { value: BackendFlavor }[] = [
+        { value: "key-rust" },
+        { value: "key-java" },
+        { value: "keyther-solidity" },
+    ];
+
     // ── Connection draft (flat — avoids discriminated-union binding issues) ──
     let connType = $state<"local" | "tcp">("local");
     let connHost = $state("localhost");
@@ -27,6 +41,7 @@
     $effect(() => {
         if (open) {
             const p = $preferences;
+            draftFlavor = p.flavor;
             connType = p.connection.type;
             if (p.connection.type === "tcp") {
                 connHost = p.connection.host;
@@ -54,7 +69,7 @@
     function save() {
         const prevConn = $preferences.connection;
         const conn = buildConn();
-        preferences.set({ connection: conn, fonts: draftFonts });
+        preferences.set({ connection: conn, flavor: draftFlavor, fonts: draftFonts });
         if (JSON.stringify(prevConn) !== JSON.stringify(conn)) {
             onApply(conn);
         }
@@ -96,7 +111,22 @@
 
                 {#if activeTab === "server"}
                     <!-- ── Server tab ── -->
-                    <h3 class="section-label">Server Connection</h3>
+                    <h3 class="section-label">Backend Type</h3>
+                    <p class="hint">Choose which prover backend this UI will connect to.</p>
+
+                    <div class="options">
+                        {#each FLAVOR_OPTIONS as { value }}
+                            <label class="option">
+                                <input type="radio" name="flavor" {value} bind:group={draftFlavor} />
+                                <div class="opt-body">
+                                    <span class="opt-name">{BACKEND_LABELS[value]}</span>
+                                    <span class="opt-desc">{BACKEND_DESCRIPTIONS[value]}</span>
+                                </div>
+                            </label>
+                        {/each}
+                    </div>
+
+                    <h3 class="section-label" style="margin-top: 16px;">Server Connection</h3>
 
                     <div class="options">
                         <label class="option">

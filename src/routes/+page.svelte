@@ -14,6 +14,7 @@
     import type { AppState } from "$lib/AppState.svelte";
     import { ReactiveSignal } from "$lib/reactive";
     import { preferences, effectiveFont } from "$lib/preferences";
+    import { BACKEND_CAPABILITIES } from "$lib/backend";
     import {
         makeDefaultColumns,
         type SequentColumn,
@@ -25,10 +26,37 @@
         proof: null,
         active_node: null,
         proofTreeChanged: new ReactiveSignal(),
+        capabilities: BACKEND_CAPABILITIES[$preferences.flavor],
     });
 
     let errorState: string | null = $state(null);
     let showPreferencesDialog = $state(false);
+
+    // ── Main-pane flex sizes (tree | sequent | goals) ────────────────────────
+    let treeFlex     = $state(2);
+    let sequentFlex  = $state(7);
+    let goalsFlex    = $state(2);
+    let workspaceEl: HTMLDivElement | null = $state(null);
+
+    function resizeMainPanes(side: "tree" | "sequent", deltaX: number) {
+        if (!workspaceEl || deltaX === 0) return;
+        const w = workspaceEl.clientWidth;
+        if (w === 0) return;
+
+        const total = treeFlex + sequentFlex + goalsFlex;
+        const delta = (deltaX / w) * total;
+        const min   = total * 0.05; // each pane ≥ 5 % of total width
+
+        if (side === "tree") {
+            const combined = treeFlex + sequentFlex;
+            treeFlex    = Math.max(min, Math.min(treeFlex + delta, combined - min));
+            sequentFlex = combined - treeFlex;
+        } else {
+            const combined = sequentFlex + goalsFlex;
+            sequentFlex = Math.max(min, Math.min(sequentFlex + delta, combined - min));
+            goalsFlex   = combined - sequentFlex;
+        }
+    }
 
     // ── Sequent tab / column state ────────────────────────────────────────────
     let sequentColumns = $state<SequentColumn[]>(makeDefaultColumns());
@@ -77,6 +105,23 @@
         right.flex = combined - left.flex;
     }
 
+    /**
+     * Remove a column by index and give its flex to the nearest neighbour so
+     * the remaining columns always fill the sequent area.
+     *
+     * CSS note: when the sum of flex-grow values in a container is < 1 each item
+     * only grows by flex-grow × free-space (not the full ratio), so a lone column
+     * with flex: 0.5 would only fill half the container.  Redistributing here
+     * keeps the sum ≥ 1 at all times.
+     */
+    function removeColumn(idx: number) {
+        if (sequentColumns.length <= 1) return;
+        const [removed] = sequentColumns.splice(idx, 1);
+        // Expand the nearest remaining neighbour to fill the freed space.
+        const neighbour = sequentColumns[Math.min(idx, sequentColumns.length - 1)];
+        if (neighbour) neighbour.flex += removed.flex;
+    }
+
     function closeTab(colId: string, tabId: string) {
         const colIdx = sequentColumns.findIndex((c) => c.id === colId);
         if (colIdx === -1) return;
@@ -84,7 +129,7 @@
 
         if (col.tabs.length === 1) {
             // Last tab in this column — close the column instead (only if others exist).
-            if (sequentColumns.length > 1) sequentColumns.splice(colIdx, 1);
+            removeColumn(colIdx);
             return;
         }
 
@@ -100,15 +145,21 @@
     }
 
     function closeColumn(colId: string) {
-        if (sequentColumns.length <= 1) return;
         const idx = sequentColumns.findIndex((c) => c.id === colId);
-        if (idx !== -1) sequentColumns.splice(idx, 1);
+        if (idx !== -1) removeColumn(idx);
     }
 
     function setActiveTab(colId: string, tabId: string) {
         const col = sequentColumns.find((c) => c.id === colId);
         if (col) col.activeTabId = tabId;
     }
+
+    // ── Keep client flavor + appState.capabilities in sync with preferences ──
+    $effect(() => {
+        const flavor = $preferences.flavor;
+        appState.client.setFlavor(flavor);
+        appState.capabilities = BACKEND_CAPABILITIES[flavor];
+    });
 
     // ── Apply global font preferences to :root ───────────────────────────────
     $effect(() => {
@@ -136,12 +187,14 @@
         }
     }
 
-    // Re-apply saved TCP connection on startup (Rust always starts local by default).
+    // Re-apply saved preferences on startup.
     onMount(() => {
-        const savedConn = $preferences.connection;
-        if (savedConn.type === "tcp") {
-            applyConnection(savedConn);
-        }
+        const p = $preferences;
+        // Always call applyConnection so Client stores the config.
+        // For TCP this establishes the connection immediately.
+        // For local this only stores the config; the server starts lazily
+        // when the first proof file is loaded (via Client.load → ensureServerStarted).
+        applyConnection(p.connection);
     });
 </script>
 
@@ -169,10 +222,11 @@
         <AutoProofButton {appState} onError={(err) => (errorState = err)} />
     </div>
 
-    <div class="workspace">
+    <div class="workspace" bind:this={workspaceEl}>
         <div
             class="pane pane-tree"
-            style="--pane-font-size: {treeFont.size}px; --pane-font-family: {treeFont.family};"
+            style="flex: {treeFlex} 1 0; min-width: 120px;
+                   --pane-font-size: {treeFont.size}px; --pane-font-family: {treeFont.family};"
         >
             <Panel>
                 <ProofTree
@@ -183,10 +237,13 @@
             </Panel>
         </div>
 
+        <ResizeHandle onDrag={(dx) => resizeMainPanes("tree", dx)} />
+
         <!-- Sequent area: one or more side-by-side columns, each with tabs -->
         <div
             class="pane pane-sequent-area"
-            style="--pane-font-size: {sequentFont.size}px; --pane-font-family: {sequentFont.family};"
+            style="flex: {sequentFlex} 1 0; min-width: 200px;
+                   --pane-font-size: {sequentFont.size}px; --pane-font-family: {sequentFont.family};"
             bind:this={sequentAreaEl}
         >
             {#each sequentColumns as col, i (col.id)}
@@ -204,9 +261,13 @@
                 />
             {/each}
         </div>
+
+        <ResizeHandle onDrag={(dx) => resizeMainPanes("sequent", dx)} />
+
         <div
             class="pane pane-goals"
-            style="--pane-font-size: {goalsFont.size}px; --pane-font-family: {goalsFont.family};"
+            style="flex: {goalsFlex} 1 0; min-width: 120px;
+                   --pane-font-size: {goalsFont.size}px; --pane-font-family: {goalsFont.family};"
         >
             <Panel>
                 <GoalsPanel {appState} />
@@ -241,7 +302,7 @@
     .workspace {
         flex: 1;
         display: flex;
-        gap: 8px;
+        gap: 0;
         padding: 8px;
         min-height: 0;
     }
@@ -251,9 +312,8 @@
         min-height: 0;
     }
 
-    .pane-tree         { flex: 2; }
-    .pane-sequent-area { flex: 7; display: flex; gap: 0; }
-    .pane-goals        { flex: 2; }
+    /* flex sizes are set via inline style; only structural rules live here */
+    .pane-sequent-area { display: flex; gap: 0; }
 
     .error-pre {
         display: flex;

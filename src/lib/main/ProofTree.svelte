@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { untrack } from "svelte";
     import type { Client, NodeId, ProofId, TreeNodeDesc } from "$lib/api";
     import ContextMenu from "$lib/components/ContextMenu.svelte";
     import NodeInfo from "$lib/components/proof_tree/NodeInfo.svelte";
@@ -294,7 +295,10 @@
         scrollTop = (e.target as HTMLElement).scrollTop;
     }
 
-    // Scroll active node into view
+    // Scroll active node into view.
+    // viewportHeight is read inside untrack() so that taclet-pane resize events
+    // (which update viewportHeight via ResizeObserver) do NOT re-trigger this
+    // scroll — only genuine node-selection or tree changes should scroll.
     $effect(() => {
         if (!containerEl || !appState.active_node) return;
         const idx = nodes.findIndex(
@@ -303,9 +307,13 @@
         if (idx === -1) return;
         const top = idx * ROW_HEIGHT;
         const bottom = top + ROW_HEIGHT;
-        if (top < containerEl.scrollTop || bottom > containerEl.scrollTop + viewportHeight) {
-            containerEl.scrollTop = top - viewportHeight / 2 + ROW_HEIGHT / 2;
-        }
+        untrack(() => {
+            if (!containerEl) return;
+            const vh = viewportHeight;
+            if (top < containerEl.scrollTop || bottom > containerEl.scrollTop + vh) {
+                containerEl.scrollTop = top - vh / 2 + ROW_HEIGHT / 2;
+            }
+        });
     });
 </script>
 

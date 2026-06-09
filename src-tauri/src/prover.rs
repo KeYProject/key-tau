@@ -7,9 +7,9 @@ use std::str::FromStr;
 
 use bstr::BString;
 use futures::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
-use futures::{pin_mut, select, FutureExt};
+use futures::{select, FutureExt};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{json, Value};
 use tauri::State;
 use thiserror::Error;
 use tokio::sync::{mpsc, oneshot};
@@ -26,9 +26,39 @@ pub enum ConnectionConfig {
     Tcp { host: String, port: u16 },
 }
 
-// ── Public Tauri commands ──────────────────────────────────────────────────
+// ── Kill-on-drop child guard ───────────────────────────────────────────────
+
+/// Wraps a child process and kills it when dropped.
+/// Works on all platforms: `Child::kill()` sends SIGKILL on Unix and calls
+/// `TerminateProcess` on Windows.
+struct KillOnDrop(async_process::Child);
+
+impl Drop for KillOnDrop {
+    fn drop(&mut self) {
+        // Errors are ignored — the process may have already exited.
+        let _ = self.0.kill();
+    }
+}
+
+// ── Prover state ───────────────────────────────────────────────────────────
 
 type Msg = (String, Value, oneshot::Sender<Value>);
+
+/// Holds the active connection.  `None` means no server is running / reachable.
+pub struct ProverState {
+    /// Outgoing channel to the background I/O worker. `None` = disconnected.
+    sender: Option<mpsc::UnboundedSender<Msg>>,
+    /// Kept alive so the child process is killed when replaced or on app exit.
+    _child: Option<KillOnDrop>,
+}
+
+impl ProverState {
+    pub fn disconnected() -> Self {
+        Self { sender: None, _child: None }
+    }
+}
+
+// ── Tauri commands ────────────────────────────────────────────────────────
 
 #[tauri::command]
 pub async fn send_msg(
@@ -36,80 +66,103 @@ pub async fn send_msg(
     method: String,
     params: Value,
 ) -> tauri::Result<Value> {
-    let tx = state.channel.lock().unwrap().clone();
+    // Clone the sender out of the lock so we don't hold it across awaits.
+    let tx = state.prover.lock().unwrap().sender.clone();
+
+    let Some(tx) = tx else {
+        return Ok(rpc_error("Server not connected"));
+    };
+
     let (resp_tx, resp_rx) = oneshot::channel();
-    tx.send((method, params, resp_tx)).unwrap();
-    let resp = resp_rx.await.unwrap();
-    Ok(resp)
+
+    // If the worker has already exited the receiver is gone — surface as an error.
+    if tx.send((method, params, resp_tx)).is_err() {
+        return Ok(rpc_error("Server connection lost"));
+    }
+
+    match resp_rx.await {
+        Ok(resp) => Ok(resp),
+        Err(_) => Ok(rpc_error("Server disconnected while waiting for response")),
+    }
 }
 
-/// Replace the active prover connection. The old connection is dropped
-/// gracefully (its receive channel closes and the worker thread exits).
+/// Build a JSON-RPC error response that the frontend Client will throw as ApiError.
+fn rpc_error(msg: &str) -> Value {
+    json!({
+        "jsonrpc": "2.0",
+        "id": null,
+        "error": { "code": -32000, "message": msg }
+    })
+}
+
+/// Replace the active prover connection.
+/// The previous child process (if any) is killed before the new one starts.
 #[tauri::command]
 pub async fn connect(
     state: State<'_, crate::State>,
     config: ConnectionConfig,
-) -> tauri::Result<()> {
-    log::info!("Switching connection: {:?}", config);
-    let new_tx = start_prover(config);
-    *state.channel.lock().unwrap() = new_tx;
+) -> Result<(), String> {
+    log::info!("Connecting: {:?}", config);
+    let (sender, child) = start_prover(config).map_err(|e| e.to_string())?;
+    let mut guard = state.prover.lock().unwrap();
+    guard.sender = Some(sender);
+    guard._child = child;  // old KillOnDrop is dropped here, killing the previous process
     Ok(())
 }
 
 // ── Prover startup ─────────────────────────────────────────────────────────
 
-pub fn start_prover(config: ConnectionConfig) -> mpsc::UnboundedSender<Msg> {
+/// Spawn the appropriate background worker and return the sender half of the
+/// message channel together with an optional child-process guard.
+fn start_prover(
+    config: ConnectionConfig,
+) -> Result<(mpsc::UnboundedSender<Msg>, Option<KillOnDrop>), Box<dyn std::error::Error>> {
     let (tx, rx) = mpsc::unbounded_channel::<Msg>();
 
-    std::thread::spawn(move || {
-        async_io::block_on(async move {
-            let result = match config {
-                ConnectionConfig::Local => {
-                    let mut jar_path = std::env::current_dir().unwrap();
-                    jar_path.push("api.jar");
-                    run_local(&jar_path, rx).await
-                }
-                ConnectionConfig::Tcp { ref host, port } => run_tcp(host, port, rx).await,
-            };
-            if let Err(err) = result {
-                log::error!("Prover connection error: {}", err);
-                std::process::exit(1);
-            }
-        });
-    });
+    match config {
+        ConnectionConfig::Local => {
+            let mut jar_path = std::env::current_dir()?;
+            jar_path.push("api.jar");
 
-    tx
-}
+            let mut child = async_process::Command::new("java")
+                .arg("-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=*:5005,quiet=y")
+                .arg("-jar")
+                .arg(&jar_path)
+                .arg("--std")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()?;
 
-// ── Transport: local process ───────────────────────────────────────────────
+            let stdin  = child.stdin.take().expect("piped stdin");
+            let stdout = child.stdout.take().expect("piped stdout");
+            let guard  = KillOnDrop(child);
 
-async fn run_local(
-    jar_path: impl AsRef<OsStr>,
-    channel: mpsc::UnboundedReceiver<Msg>,
-) -> Result<(), Box<dyn std::error::Error>> {
-    let mut child = async_process::Command::new("java")
-        .arg("-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=*:5005,quiet=y")
-        .arg("-jar")
-        .arg(&jar_path)
-        .arg("--std")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()?;
+            std::thread::spawn(move || {
+                async_io::block_on(async move {
+                    let writer = Writer::new(stdin);
+                    let reader = Reader::new(stdout);
+                    if let Err(e) = run_loop(reader, writer, rx).await {
+                        log::warn!("Local prover worker exited: {}", e);
+                        // Do NOT call process::exit — the Tauri app keeps running.
+                        // Subsequent send_msg calls will fail gracefully because the
+                        // channel receiver has been dropped.
+                    }
+                });
+            });
 
-    let stdin = child.stdin.take().expect("failed to open stdin");
-    let stdout = child.stdout.take().expect("failed to open stdout");
-    let writer = Writer::new(stdin);
-    let reader = Reader::new(stdout);
+            Ok((tx, Some(guard)))
+        }
 
-    let status_fut = child.status().fuse();
-    let loop_fut = run_loop(reader, writer, channel).fuse();
-    pin_mut!(status_fut, loop_fut);
+        ConnectionConfig::Tcp { host, port } => {
+            std::thread::spawn(move || {
+                async_io::block_on(async move {
+                    if let Err(e) = run_tcp(&host, port, rx).await {
+                        log::warn!("TCP prover worker exited: {}", e);
+                    }
+                });
+            });
 
-    select! {
-        res = loop_fut => res,
-        res = status_fut => {
-            let status = res?;
-            if status.success() { Ok(()) } else { Err("server process exited with non-zero status".into()) }
+            Ok((tx, None))
         }
     }
 }
@@ -130,11 +183,9 @@ async fn run_tcp(
         .ok_or_else(|| io::Error::new(io::ErrorKind::Other, "DNS resolution returned no addresses"))?;
 
     log::info!("Connecting to TCP server at {}", addr);
-    // Async<std::net::TcpStream>::connect does the async non-blocking connect.
     let stream = Async::<StdTcpStream>::connect(addr).await?;
     log::info!("Connected to TCP server at {}", addr);
 
-    // Clone the underlying OS socket fd so reader and writer are independent handles.
     let read_half = Async::new(stream.get_ref().try_clone()?)?;
     let reader = Reader::new(read_half);
     let writer = Writer::new(stream);
@@ -160,6 +211,7 @@ where
         select! {
             res = channel.recv().fuse() => {
                 let Some((method, params, resp_tx)) = res else {
+                    // Frontend closed the channel — clean shutdown.
                     return Ok(());
                 };
                 let id = next_id;
@@ -179,6 +231,9 @@ where
             }
         }
     }
+    // When this function returns (with Err), `inflight` is dropped.
+    // Each dropped oneshot::Sender causes the matching resp_rx.await in
+    // send_msg to return Err(_), which we already handle gracefully.
 }
 
 // ── Wire protocol ──────────────────────────────────────────────────────────

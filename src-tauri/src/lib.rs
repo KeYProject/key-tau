@@ -1,23 +1,19 @@
 use std::sync::Mutex;
 
-use serde_json::Value;
 use tauri::Manager;
-use tokio::sync::{mpsc, oneshot};
 
 mod prover;
 
-#[derive(Debug)]
+use prover::ProverState;
+
 pub struct State {
-    /// Wrapped in a Mutex so the `connect` command can swap in a new sender
-    /// at runtime without restarting the application.
-    pub channel: Mutex<mpsc::UnboundedSender<(String, Value, oneshot::Sender<Value>)>>,
+    /// The active prover connection (or disconnected state).
+    /// Wrapped in a Mutex so `connect` can swap it at runtime.
+    pub prover: Mutex<ProverState>,
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    // Start in local mode by default (spawns api.jar via stdio).
-    let tx = prover::start_prover(prover::ConnectionConfig::Local);
-
     tauri::Builder::default()
         .plugin(tauri_plugin_devtools::init())
         .plugin(tauri_plugin_fs::init())
@@ -25,7 +21,12 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![prover::send_msg, prover::connect])
         .setup(|app| {
-            app.manage(State { channel: Mutex::new(tx) });
+            // Start disconnected — the frontend calls `connect` explicitly:
+            //   • TCP  : on startup via onMount in +page.svelte
+            //   • Local: lazily when the first proof file is loaded
+            app.manage(State {
+                prover: Mutex::new(ProverState::disconnected()),
+            });
             let window = app.get_webview_window("main").unwrap();
             #[cfg(debug_assertions)]
             window.open_devtools();
@@ -33,4 +34,6 @@ pub fn run() {
         })
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+    // When the app exits, the managed State is dropped.
+    // ProverState::drop → KillOnDrop::drop → Child::kill() shuts the server down.
 }

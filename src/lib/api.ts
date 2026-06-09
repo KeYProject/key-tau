@@ -1,17 +1,58 @@
 import { invoke } from "@tauri-apps/api/core";
+import {
+    type BackendFlavor,
+    type BackendCapabilities,
+    BACKEND_CAPABILITIES,
+} from "./backend";
 
 export type ConnectionConfig =
     | { type: "local" }
     | { type: "tcp"; host: string; port: number };
 
 export class Client {
+    private _flavor: BackendFlavor = "key-rust";
+    private _config: ConnectionConfig = { type: "local" };
     /**
-     * Switch the active server connection.
-     * - `{ type: "local" }` — spawns api.jar locally via stdin/stdout.
-     * - `{ type: "tcp", host, port }` — connects to an already-running server.
+     * True once the Tauri-side `connect` command has been called for the
+     * current config.  Reset on every `connect()` call so that a fresh server
+     * is started when the user changes connection settings.
+     */
+    private _serverStarted = false;
+
+    /** Update the active backend flavor (call whenever preferences change). */
+    public setFlavor(flavor: BackendFlavor): void {
+        this._flavor = flavor;
+    }
+
+    /** Capability flags for the currently configured backend. */
+    public get capabilities(): BackendCapabilities {
+        return BACKEND_CAPABILITIES[this._flavor];
+    }
+
+    /**
+     * Store the connection config and, for TCP, immediately connect.
+     * For local mode the server is deferred until the first `load()` call so
+     * the JVM is not started before the user actually opens a proof file.
      */
     public async connect(config: ConnectionConfig): Promise<void> {
-        return await invoke("connect", { config });
+        this._config = config;
+        this._serverStarted = false;
+        if (config.type === "tcp") {
+            await invoke("connect", { config });
+            this._serverStarted = true;
+        }
+    }
+
+    /**
+     * Ensure the backend server is running.  For local mode this triggers the
+     * actual JVM spawn on the first call after each `connect()`.
+     * For TCP this is always a no-op (already connected in `connect()`).
+     */
+    private async ensureServerStarted(): Promise<void> {
+        if (!this._serverStarted) {
+            await invoke("connect", { config: this._config });
+            this._serverStarted = true;
+        }
     }
 
     async send(method: string, payload: any): Promise<any> {
@@ -39,6 +80,7 @@ export class Client {
     }
 
     public async load(params: LoadParams): Promise<ProofId> {
+        await this.ensureServerStarted();
         let framed: any = {
             problemFile: {
                 uri: params.problemFile,
@@ -124,6 +166,13 @@ export class Client {
     /// Returns an ApiError if saving fails for any reason.
     public async saveProof(proof: ProofId, path: string): Promise<void> {
         return await this.send("proof/save", [proof, path]);
+    }
+
+    /**
+     * Dispose an environment, freeing all proofs within it.
+     */
+    public async disposeEnv(envId: EnvId): Promise<boolean> {
+        return await this.send("env/dispose", [envId]);
     }
 }
 
