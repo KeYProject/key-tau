@@ -6,7 +6,11 @@ import {
 } from "./backends/registry";
 
 export type ConnectionConfig =
-    | { type: "local" }
+    /** Spawn the JAR and talk to it over stdin/stdout (`--std` flag). */
+    | { type: "local-stdin" }
+    /** Spawn the JAR with `--server PORT`, then connect to it via TCP. */
+    | { type: "local-tcp"; port: number }
+    /** Connect to an already-running server over TCP. */
     | { type: "tcp"; host: string; port: number };
 
 /** Observable connection state of the backend server. */
@@ -14,7 +18,12 @@ export type ServerStatus = "disconnected" | "connecting" | "connected";
 
 export class Client {
     private _flavor: BackendFlavor = "key-rust";
-    private _config: ConnectionConfig = { type: "local" };
+    private _config: ConnectionConfig = { type: "local-tcp", port: 6789 };
+    /**
+     * Path to api.jar used for local connections.  Null means no jar is configured;
+     * local mode will be skipped.
+     */
+    private _jarPath: string | null = null;
     /**
      * True once the Tauri-side `connect` command has been called for the
      * current config.  Reset on every `connect()` call so that a fresh server
@@ -34,6 +43,8 @@ export class Client {
 
     /** The currently stored connection config (may be stale if not yet applied). */
     public get config(): ConnectionConfig { return this._config; }
+    /** The jar path used for local connections (null = not configured). */
+    public get jarPath(): string | null { return this._jarPath; }
 
     /** Update the active backend flavor (call whenever preferences change). */
     public setFlavor(flavor: BackendFlavor): void {
@@ -46,20 +57,25 @@ export class Client {
     }
 
     /**
-     * Store the connection config and, for TCP, immediately connect.
-     * For local mode the server is deferred until the first `load()` call so
-     * the JVM is not started before the user actually opens a proof file.
+     * Store the connection config and jar path.
+     * For TCP: connects immediately.
+     * For local: deferred until the first `load()` call (lazy JVM start).
+     *
+     * @param jarPath  Path to api.jar (local mode only).  Null/undefined = no jar
+     *                 configured; local mode will silently skip connecting.
      */
-    public async connect(config: ConnectionConfig): Promise<void> {
+    public async connect(config: ConnectionConfig, jarPath?: string | null): Promise<void> {
         this._config = config;
+        this._jarPath = jarPath ?? null;
         this._serverStarted = false;
         if (config.type === "tcp") {
             this._setStatus("connecting");
-            await invoke("connect", { config });
+            await invoke("connect", { config, jarPath: null });
             this._serverStarted = true;
             this._setStatus("connected");
         } else {
-            // Local: stays disconnected until first load().
+            // Local modes: deferred until first load().
+            // If no jar is configured we simply stay disconnected.
             this._setStatus("disconnected");
         }
     }
@@ -67,15 +83,24 @@ export class Client {
     /**
      * Ensure the backend server is running.  For local mode this triggers the
      * actual JVM spawn on the first call after each `connect()`.
-     * For TCP this is always a no-op (already connected in `connect()`).
+     * For TCP this is a no-op (already connected in `connect()`).
      */
     private async ensureServerStarted(): Promise<void> {
         if (!this._serverStarted) {
+            if (this._config.type !== "tcp" && !this._jarPath) {
+                const e = new ApiError("No server JAR configured. Select api.jar in Preferences → Backend.");
+                throw e;
+            }
             this._setStatus("connecting");
-            await invoke("connect", { config: this._config });
+            await invoke("connect", { config: this._config, jarPath: this._jarPath ?? null });
             this._serverStarted = true;
             this._setStatus("connected");
         }
+    }
+
+    /** Quick TCP probe — returns true if something is accepting connections at host:port. */
+    public async probeTcp(host: string, port: number): Promise<boolean> {
+        return await invoke<boolean>("probe_tcp", { host, port });
     }
 
     async send(method: string, payload: any): Promise<any> {

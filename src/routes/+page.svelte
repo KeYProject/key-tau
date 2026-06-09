@@ -234,22 +234,80 @@
     const sequentFont = $derived(effectiveFont($preferences, "sequent"));
     const goalsFont   = $derived(effectiveFont($preferences, "goals"));
 
+    // ── Confirm dialog ────────────────────────────────────────────────────────
+    type ConfirmChoice = { message: string; yes: string; no: string; onYes: () => void; onNo: () => void };
+    let confirmChoice: ConfirmChoice | null = $state(null);
+
     // ── Connection helpers ────────────────────────────────────────────────────
-    async function applyConnection(config: ConnectionConfig) {
+
+    /** Resolve the JAR path for the current backend, or null if not configured. */
+    function currentJarPath(): string | null {
+        return $preferences.jarPaths[$preferences.flavor] ?? null;
+    }
+
+    /**
+     * Apply a connection config.
+     * @param silent  When true, connection failures don't show the error modal
+     *                (used on startup where "no server yet" is the normal state).
+     */
+    async function applyConnection(config: ConnectionConfig, { silent = false } = {}) {
         try {
-            await appState.client.connect(config);
-            appState.proof = null;
-            appState.active_node = null;
+            const isLocal = config.type !== "tcp";
+            const jarPath = isLocal ? currentJarPath() : null;
+
+            // Local without a JAR → stay disconnected; no error needed.
+            if (isLocal && !jarPath) {
+                appState.serverStatus = "disconnected";
+                return;
+            }
+
+            // For local-TCP: check whether something is already listening on the port.
+            // If so, ask the user: use the existing server or spawn a fresh local one.
+            if (config.type === "local-tcp") {
+                const port = config.port;
+                const running = await appState.client.probeTcp("localhost", port);
+                if (running) {
+                    await new Promise<void>((resolve) => {
+                        confirmChoice = {
+                            message: `A server is already running on localhost:${port}.`,
+                            yes: "Use existing server",
+                            no: "Start local JAR (restart)",
+                            onYes: async () => {
+                                confirmChoice = null;
+                                await doConnect({ type: "tcp", host: "localhost", port }, null);
+                                resolve();
+                            },
+                            onNo: async () => {
+                                confirmChoice = null;
+                                await doConnect(config, jarPath);
+                                resolve();
+                            },
+                        };
+                    });
+                    return;
+                }
+            }
+
+            await doConnect(config, jarPath);
         } catch (err: any) {
-            errorState = err.toString();
+            if (!silent) errorState = err.toString();
+            appState.serverStatus = "disconnected";
         }
+    }
+
+    async function doConnect(config: ConnectionConfig, jarPath: string | null) {
+        await appState.client.connect(config, jarPath);
+        // Reset proof state — server may have changed.
+        appState.proof = null;
+        appState.active_node = null;
     }
 
     let unlistenStatus: UnlistenFn | null = null;
 
     onMount(async () => {
         const p = $preferences;
-        applyConnection(p.connection);
+        // Startup: connect silently — "no server yet" is the normal initial state.
+        applyConnection(p.connection, { silent: true });
 
         unlistenStatus = await listen<{ connected: boolean; reason?: string }>(
             "prover:status",
@@ -280,6 +338,17 @@
         <Modal open={true} onclose={() => (errorState = null)}>
             <h2>Error</h2>
             <pre class="error-pre"><code>{errorState}</code></pre>
+        </Modal>
+    {/if}
+
+    {#if confirmChoice}
+        <Modal open={true} onclose={confirmChoice.onNo} closeOnBackdrop={false}>
+            <h2 style="margin:0 0 10px; font-size:15px;">Server already running</h2>
+            <p style="margin:0 0 16px; font-size:13px; opacity:0.8;">{confirmChoice.message}</p>
+            <div class="confirm-row">
+                <button class="confirm-btn" onclick={confirmChoice.onNo}>{confirmChoice.no}</button>
+                <button class="confirm-btn confirm-primary" onclick={confirmChoice.onYes}>{confirmChoice.yes}</button>
+            </div>
         </Modal>
     {/if}
 
@@ -482,4 +551,32 @@
         border-radius: 4px;
         font-size: 13px;
     }
+
+    .confirm-row {
+        display: flex;
+        justify-content: flex-end;
+        gap: 8px;
+    }
+
+    .confirm-btn {
+        padding: 6px 16px;
+        border-radius: 5px;
+        font-size: 13px;
+        cursor: pointer;
+        font-family: inherit;
+        background: transparent;
+        border: 1px solid var(--c-border);
+        color: var(--c-text);
+    }
+
+    .confirm-btn:hover { background: var(--c-hover-bg); }
+
+    .confirm-primary {
+        background: var(--c-active-outline);
+        border-color: transparent;
+        color: #000;
+        font-weight: 500;
+    }
+
+    .confirm-primary:hover { filter: brightness(1.1); }
 </style>

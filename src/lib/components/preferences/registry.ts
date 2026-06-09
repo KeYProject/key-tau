@@ -34,22 +34,35 @@ export type PrefSectionDef = {
 
 // ── Per-section draft shapes ──────────────────────────────────────────────
 
-type BackendDraft    = { flavor: string };
-type ConnectionDraft = { type: 'local' | 'tcp'; host: string; port: number };
+/**
+ * BackendDraft owns the JAR paths (one per backend flavor).
+ * The JAR picker is shown inline next to each backend option.
+ */
+type BackendDraft    = { flavor: string; jarPaths: Record<string, string> };
+type ConnectionDraft = {
+    mode: 'local-stdin' | 'local-tcp' | 'tcp';
+    host: string;       // external-TCP host
+    tcpPort: number;    // external-TCP port
+    localPort: number;  // local-TCP server port
+};
 type FontsDraft      = { fonts: Preferences['fonts'] };
 
 // ── Helpers for ConnectionDraft ↔ ConnectionConfig ────────────────────────
 
 function configToDraft(c: ConnectionConfig): ConnectionDraft {
-    return c.type === 'tcp'
-        ? { type: 'tcp', host: c.host, port: c.port }
-        : { type: 'local', host: 'localhost', port: 6789 };
+    if (c.type === 'tcp')
+        return { mode: 'tcp',        host: c.host, tcpPort: c.port, localPort: 6789 };
+    if (c.type === 'local-tcp')
+        return { mode: 'local-tcp',  host: 'localhost', tcpPort: 6789, localPort: c.port };
+    return     { mode: 'local-stdin', host: 'localhost', tcpPort: 6789, localPort: 6789 };
 }
 
 function draftToConfig(d: ConnectionDraft): ConnectionConfig {
-    return d.type === 'tcp'
-        ? { type: 'tcp', host: d.host.trim() || 'localhost', port: Number(d.port) || 6789 }
-        : { type: 'local' };
+    if (d.mode === 'tcp')
+        return { type: 'tcp',        host: d.host.trim() || 'localhost', port: Number(d.tcpPort) || 6789 };
+    if (d.mode === 'local-tcp')
+        return { type: 'local-tcp',  port: Number(d.localPort) || 6789 };
+    return     { type: 'local-stdin' };
 }
 
 // ── Registry ──────────────────────────────────────────────────────────────
@@ -61,15 +74,22 @@ export const PREF_SECTIONS: PrefSectionDef[] = [
         label: 'Backend',
         icon: '◈',
         component: BackendSection as Component<{ draft: any }>,
-        createDraft:  (p): BackendDraft => ({ flavor: p.flavor }),
-        applyDraft:   (d: BackendDraft, p) => ({ ...p, flavor: d.flavor }),
+        createDraft:  (p): BackendDraft => ({
+            flavor: p.flavor,
+            jarPaths: { ...(p.jarPaths ?? {}) },
+        }),
+        applyDraft: (d: BackendDraft, p) => ({
+            ...p,
+            flavor: d.flavor,
+            jarPaths: { ...(p.jarPaths ?? {}), ...d.jarPaths },
+        }),
     },
     {
         id: 'connection',
         label: 'Connection',
         icon: '⇌',
         component: ConnectionSection as Component<{ draft: any }>,
-        createDraft:  (p): ConnectionDraft => configToDraft(p.connection),
+        createDraft:  (p): ConnectionDraft  => configToDraft(p.connection),
         applyDraft:   (d: ConnectionDraft, p) => ({ ...p, connection: draftToConfig(d) }),
     },
     {

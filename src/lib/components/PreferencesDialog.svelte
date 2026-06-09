@@ -46,9 +46,13 @@
         for (const sec of PREF_SECTIONS) {
             p = sec.applyDraft(drafts[sec.id], p);
         }
+        const prevJarPaths = $preferences.jarPaths ?? {};
         preferences.set(p);
-        // Notify the app only if the connection actually changed.
-        if (JSON.stringify(prevConn) !== JSON.stringify(p.connection)) {
+        // Reconnect if the connection config changed, or if the JAR path for the
+        // active backend changed (e.g. user just configured local mode for the first time).
+        const connChanged = JSON.stringify(prevConn) !== JSON.stringify(p.connection);
+        const jarChanged  = (prevJarPaths[p.flavor] ?? "") !== (p.jarPaths?.[p.flavor] ?? "");
+        if (connChanged || jarChanged) {
             onApply(p.connection);
         }
         onClose();
@@ -92,7 +96,7 @@
 
 <style>
     .pref {
-        min-width: 520px;
+        width: 560px;
     }
 
     .pref-title {
@@ -108,7 +112,9 @@
         border: 1px solid var(--c-border);
         border-radius: 8px;
         overflow: hidden;
-        min-height: 270px;
+        /* Fixed height prevents the dialog from resizing when switching sections.
+           Content areas scroll internally if needed. */
+        height: 360px;
     }
 
     .sidebar {

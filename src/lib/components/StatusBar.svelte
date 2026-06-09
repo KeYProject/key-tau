@@ -38,7 +38,14 @@
         disconnected: "Server disconnected",
     };
 
+    /** Label for the reconnect button depends on connection type. */
+    const reconnectLabel = $derived(
+        appState.client.config.type === "tcp" ? "Reconnect" : "Start Server"
+    );
+
     function reconnect() {
+        // Pass the stored config; applyConnection in +page.svelte resolves jar path
+        // and handles the "already running?" probe for local-tcp mode.
         onReconnect(appState.client.config);
     }
 </script>
@@ -50,7 +57,7 @@
             <span class="dot dot-{appState.serverStatus}"></span>
             <span class="status-text">{STATUS_LABELS[appState.serverStatus] ?? appState.serverStatus}</span>
             {#if appState.serverStatus === "disconnected"}
-                <button class="reconnect-btn" onclick={reconnect}>Reconnect</button>
+                <button class="reconnect-btn" onclick={reconnect}>{reconnectLabel}</button>
             {/if}
         </div>
 

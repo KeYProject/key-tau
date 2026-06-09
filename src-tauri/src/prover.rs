@@ -17,10 +17,12 @@ use tokio::sync::{mpsc, oneshot};
 
 /// How the frontend connects to the KeY server.
 #[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "lowercase")]
+#[serde(tag = "type", rename_all = "kebab-case")]
 pub enum ConnectionConfig {
-    /// Spawn a local Java process and communicate via stdin/stdout.
-    Local,
+    /// Spawn a local Java process and communicate via stdin/stdout (`--std` flag).
+    LocalStdin,
+    /// Spawn a local Java process with `--server PORT`, then connect via TCP.
+    LocalTcp { port: u16 },
     /// Connect to an already-running server over TCP.
     Tcp { host: String, port: u16 },
 }
@@ -87,6 +89,23 @@ pub async fn send_msg(
     }
 }
 
+/// Probe whether a TCP port is accepting connections (300 ms timeout).
+/// Used by the frontend to detect an already-running server before spawning a local JAR.
+#[tauri::command]
+pub async fn probe_tcp(host: String, port: u16) -> bool {
+    use async_io::Async;
+    use std::net::{TcpStream as StdTcpStream, ToSocketAddrs};
+    use tokio::time::{timeout, Duration};
+
+    let addr = match (host.as_str(), port).to_socket_addrs() {
+        Ok(mut it) => match it.next() { Some(a) => a, None => return false },
+        Err(_) => return false,
+    };
+    timeout(Duration::from_millis(300), Async::<StdTcpStream>::connect(addr))
+        .await
+        .map_or(false, |r| r.is_ok())
+}
+
 /// Build a JSON-RPC error response that the frontend Client will throw as ApiError.
 fn rpc_error(code: i64, msg: &str) -> Value {
     json!({
@@ -100,14 +119,18 @@ fn rpc_error(code: i64, msg: &str) -> Value {
 /// Spawns the server, then blocks (asynchronously) until the server responds
 /// to a `meta/version` ping — so by the time this command returns the server
 /// is actually ready to handle requests.
+///
+/// `jar_path` is only used for `Local` connections; it is ignored for TCP.
+/// When `None` for a local connection the command returns an error.
 #[tauri::command]
 pub async fn connect(
     app: tauri::AppHandle,
     state: State<'_, crate::State>,
     config: ConnectionConfig,
+    jar_path: Option<String>,
 ) -> Result<(), String> {
     log::info!("Connecting: {:?}", config);
-    let (sender, child) = start_prover(config, app.clone()).map_err(|e| e.to_string())?;
+    let (sender, child) = start_prover(config, jar_path, app.clone()).map_err(|e| e.to_string())?;
 
     // Wait until the server actually processes a ping.
     // This is critical for local mode: the JVM can take several seconds to
@@ -168,19 +191,18 @@ async fn wait_for_server(
 
 fn start_prover(
     config: ConnectionConfig,
+    jar_path: Option<String>,
     app: tauri::AppHandle,
 ) -> Result<(mpsc::UnboundedSender<Msg>, Option<KillOnDrop>), Box<dyn std::error::Error>> {
     let (tx, rx) = mpsc::unbounded_channel::<Msg>();
 
     match config {
-        ConnectionConfig::Local => {
-            let mut jar_path = std::env::current_dir()?;
-            jar_path.push("api.jar");
+        // ── stdin/stdout local mode ────────────────────────────────────────
+        ConnectionConfig::LocalStdin => {
+            let jar_path = require_jar(jar_path)?;
 
             let mut child = async_process::Command::new("java")
-                .arg("-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=*:5005,quiet=y")
-                .arg("-jar")
-                .arg(&jar_path)
+                .arg("-jar").arg(&jar_path)
                 .arg("--std")
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
@@ -195,9 +217,8 @@ fn start_prover(
                     let writer = Writer::new(stdin);
                     let reader = Reader::new(stdout);
                     if let Err(e) = run_loop(reader, writer, rx).await {
-                        log::warn!("Local prover worker exited: {}", e);
+                        log::warn!("Local stdin prover worker exited: {}", e);
                     }
-                    // Notify the frontend regardless of how the worker ended.
                     app.emit("prover:status", json!({
                         "connected": false,
                         "reason": "Server process has stopped"
@@ -208,10 +229,38 @@ fn start_prover(
             Ok((tx, Some(guard)))
         }
 
+        // ── local-TCP mode: spawn jar with --server PORT, connect via TCP ──
+        ConnectionConfig::LocalTcp { port } => {
+            let jar_path = require_jar(jar_path)?;
+
+            let child = async_process::Command::new("java")
+                .arg("-jar").arg(&jar_path)
+                .arg("--server").arg(port.to_string())
+                .spawn()?;
+
+            let guard = KillOnDrop(child);
+
+            std::thread::spawn(move || {
+                async_io::block_on(async move {
+                    // Retry TCP connection until the freshly-started JAR is ready.
+                    if let Err(e) = run_tcp("localhost", port, true, rx).await {
+                        log::warn!("Local TCP prover worker exited: {}", e);
+                    }
+                    app.emit("prover:status", json!({
+                        "connected": false,
+                        "reason": "Local server process has stopped"
+                    })).ok();
+                });
+            });
+
+            Ok((tx, Some(guard)))
+        }
+
+        // ── external TCP mode ──────────────────────────────────────────────
         ConnectionConfig::Tcp { host, port } => {
             std::thread::spawn(move || {
                 async_io::block_on(async move {
-                    if let Err(e) = run_tcp(&host, port, rx).await {
+                    if let Err(e) = run_tcp(&host, port, false, rx).await {
                         log::warn!("TCP prover worker exited: {}", e);
                         app.emit("prover:status", json!({
                             "connected": false,
@@ -231,15 +280,27 @@ fn start_prover(
     }
 }
 
+/// Helper: extract and validate jar_path, returning a clear error if missing.
+fn require_jar(jar_path: Option<String>) -> Result<String, Box<dyn std::error::Error>> {
+    jar_path
+        .filter(|p| !p.is_empty())
+        .ok_or_else(|| "No JAR path configured for local connection".into())
+}
+
 // ── Transport: TCP ─────────────────────────────────────────────────────────
 
+// When `retry_connect` is true (local-TCP mode) the function retries the TCP
+// connection until the freshly-spawned JAR starts accepting; when false
+// (external TCP) it fails immediately on the first error.
 async fn run_tcp(
     host: &str,
     port: u16,
+    retry_connect: bool,
     channel: mpsc::UnboundedReceiver<Msg>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     use async_io::Async;
     use std::net::{TcpStream as StdTcpStream, ToSocketAddrs};
+    use tokio::time::{sleep, Duration};
 
     let addr = (host, port)
         .to_socket_addrs()?
@@ -247,7 +308,30 @@ async fn run_tcp(
         .ok_or_else(|| io::Error::new(io::ErrorKind::Other, "DNS resolution returned no addresses"))?;
 
     log::info!("Connecting to TCP server at {}", addr);
-    let stream = Async::<StdTcpStream>::connect(addr).await?;
+
+    // For local-TCP, retry until the JAR binds the port (up to 30 s).
+    // The outer wait_for_server ping-loop will also be retrying concurrently;
+    // messages queue in the mpsc channel until the TCP link is established.
+    let stream = if retry_connect {
+        const MAX: u32 = 60;
+        let mut last_err: Box<dyn std::error::Error> =
+            "TCP connect timeout".into();
+        let mut connected = None;
+        for attempt in 0..MAX {
+            if attempt > 0 { sleep(Duration::from_millis(500)).await; }
+            match Async::<StdTcpStream>::connect(addr).await {
+                Ok(s) => { connected = Some(s); break; }
+                Err(e) => {
+                    log::debug!("TCP connect attempt {}: {}", attempt + 1, e);
+                    last_err = e.into();
+                }
+            }
+        }
+        connected.ok_or(last_err)?
+    } else {
+        Async::<StdTcpStream>::connect(addr).await?
+    };
+
     log::info!("Connected to TCP server at {}", addr);
 
     let read_half = Async::new(stream.get_ref().try_clone()?)?;

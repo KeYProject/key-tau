@@ -4,6 +4,12 @@
     import FilePicker from "./FilePicker.svelte";
     import type { AppState } from "$lib/AppState.svelte.ts";
     import { kbd } from "$lib/shortcuts";
+    import { getCurrentWindow } from "@tauri-apps/api/window";
+
+    function quit() {
+        closeMenus();
+        getCurrentWindow().close();
+    }
 
     type Props = {
         appState: AppState;
@@ -97,6 +103,13 @@
                             >
                                 <span class="menu-label">Preferences…</span>
                                 <span class="menu-shortcut">{kbd("mod+,")}</span>
+                            </button>
+                        </li>
+                        <li class="separator"></li>
+                        <li>
+                            <button class="dropdown-btn" onclick={quit}>
+                                <span class="menu-label">Quit</span>
+                                <span class="menu-shortcut">{kbd("mod+Q")}</span>
                             </button>
                         </li>
                     </ul>
