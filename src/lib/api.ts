@@ -188,8 +188,19 @@ export class Client {
         proof: ProofId,
         onlyOpened: boolean,
         onlyEnabled: boolean,
-    ): Promise<NodeDesc> {
-        return await this.send("proof/goals", [proof, onlyOpened, onlyEnabled]);
+    ): Promise<NodeDesc[]> {
+        const res = await this.send("proof/goals", [proof, onlyOpened, onlyEnabled]);
+        const list: any[] = Array.isArray(res) ? res : res ? [res] : [];
+        // The server record uses the field name `nodeid` and sends `children: null`
+        // for leaves; normalize to the NodeDesc shape used by the UI.
+        const norm = (n: any): NodeDesc => ({
+            nodeId: n.nodeId ?? n.nodeid,
+            branchLabel: n.branchLabel ?? "",
+            scriptRuleApplication: n.scriptRuleApplication ?? false,
+            children: (n.children ?? []).map(norm),
+            description: n.description ?? "",
+        });
+        return list.map(norm);
     }
 
     public async proofAuto(

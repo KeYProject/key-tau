@@ -21,9 +21,9 @@
         if (!appState.proof) { openGoals = []; return; }
         loading = true;
         try {
-            // One server call returns the full goal tree with inline children.
-            const root = await appState.client.proofGoals(appState.proof, true, false);
-            openGoals = collectLeaves(root);
+            // One server call returns the open goals (a list; children inline when present).
+            const roots = await appState.client.proofGoals(appState.proof, true, false);
+            openGoals = roots.flatMap(collectLeaves);
         } catch (err) {
             console.error('GoalsPanel: failed to load goals', err);
             openGoals = [];

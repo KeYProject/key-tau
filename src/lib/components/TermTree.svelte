@@ -42,7 +42,9 @@
         startIndex: number,
         textStart: number,
     ): Span[] {
-        if (!terms || terms.length === 0) return [{ content: seq, spans: [], textStart }];
+        // A term without sub-terms is a single span that highlights itself on hover.
+        if (!terms || terms.length === 0)
+            return [{ content: seq, spans: [startIndex], textStart }];
         // Sort a copy — the original may be a Svelte 5 reactive proxy that we must not mutate.
         const sorted = [...terms].sort((a, b) => a.start - b.start);
 
@@ -139,7 +141,10 @@
 
     type MenuItem = LeafItem | SubItem | Header | Sep;
 
-    const SUBMENU_THRESHOLD = 8;
+    /** Rules shown directly in the popup before overflowing into a submenu. */
+    const FLAT_THRESHOLD = 8;
+    /** Maximum entries per "More rules" submenu before another one is added. */
+    const SUBMENU_CAPACITY = 25;
 
     function actionName(action: TermActionDesc): string {
         if (action.displayName) return action.displayName;
@@ -148,9 +153,10 @@
     }
 
     /**
-     * Split a sorted array of actions into chunks of at most SUBMENU_THRESHOLD,
-     * returning either a flat list of LeafItems or a list of SubItems whose
-     * labels reflect the alphabetic range of the chunk (e.g. "a … g").
+     * The first FLAT_THRESHOLD rules are listed directly in the popup.
+     * The rest overflow into a "More rules" submenu; when that submenu is full
+     * (SUBMENU_CAPACITY entries), another "More rules" submenu is added to the
+     * main popup.
      */
     function buildGroup(actions: TermActionDesc[]): (LeafItem | SubItem)[] {
         if (actions.length === 0) return [];
@@ -161,16 +167,18 @@
             action: a.commandId,
         }));
 
-        if (leaves.length <= SUBMENU_THRESHOLD) return leaves;
+        if (leaves.length <= FLAT_THRESHOLD) return leaves;
 
-        // Split into chunks and name each by the first char of first/last entry.
-        const result: SubItem[] = [];
-        for (let i = 0; i < leaves.length; i += SUBMENU_THRESHOLD) {
-            const chunk = leaves.slice(i, i + SUBMENU_THRESHOLD);
-            const first = chunk[0].label[0]?.toLowerCase() ?? '';
-            const last  = chunk[chunk.length - 1].label[0]?.toLowerCase() ?? '';
-            const label = first === last ? first.toUpperCase() : `${first.toUpperCase()} … ${last.toUpperCase()}`;
-            result.push({ kind: 'sub', label, children: chunk });
+        const result: (LeafItem | SubItem)[] = leaves.slice(0, FLAT_THRESHOLD);
+        const rest = leaves.slice(FLAT_THRESHOLD);
+        for (let i = 0; i < rest.length; i += SUBMENU_CAPACITY) {
+            const chunk = rest.slice(i, i + SUBMENU_CAPACITY);
+            const n = i / SUBMENU_CAPACITY;
+            result.push({
+                kind: 'sub',
+                label: n === 0 ? 'More rules' : `More rules (${n + 1})`,
+                children: chunk,
+            });
         }
         return result;
     }
@@ -210,9 +218,10 @@
             if (actions.length === 0) return;
             if (items.length > 0) items.push({ kind: 'sep' });
             items.push({ kind: 'header', label });
-            const sorted = [...actions].sort((a, b) =>
-                actionName(a).localeCompare(actionName(b)));
-            items.push(...buildGroup(sorted));
+            // Keep the server's order: position-specific (find) rules come first,
+            // generic no-find rules last. Sorting alphabetically would bury the
+            // relevant rules in the overflow submenu.
+            items.push(...buildGroup(actions));
         }
 
         addSection('Taclets', taclets);
@@ -227,6 +236,10 @@
         if (nodeStatus === "closed") return;
 
         const textStart = spans[index].textStart;
+        console.debug(
+            `goal/actions: piece=${JSON.stringify(spans[index].content.slice(0, 40))} ` +
+            `caret=${textStart} printId=${sequent.id.nodeTextId} node=${sequent.id.nodeId?.nodeId}`,
+        );
         appState.client
             .goalActions(sequent.id, textStart)
             .then((actions: TermActionDesc[]) => {
@@ -330,7 +343,9 @@
         border-radius: 6px;
     }
 
-    .tree button {
+    /* Direct children only: the context menu (with its own buttons) is also
+       rendered inside .tree and must not inherit the inline span styling. */
+    .tree > button {
         display: inline;
         white-space: pre;
         background: none;
@@ -344,20 +359,20 @@
     }
 
     /* Closed-leaf nodes have no applicable rules — don't imply interactivity. */
-    .tree button.no-action {
+    .tree > button.no-action {
         cursor: default;
     }
 
-    .tree button.span-hover {
+    .tree > button.span-hover {
         background-color: var(--c-span-hover);
     }
 
-    .tree button.span-match {
+    .tree > button.span-match {
         background-color: rgba(255, 200, 0, 0.25);
         border-radius: 2px;
     }
 
-    .tree button.span-match-current {
+    .tree > button.span-match-current {
         background-color: rgba(255, 160, 0, 0.55);
         border-radius: 2px;
         outline: 1px solid rgba(255, 160, 0, 0.8);
@@ -447,6 +462,8 @@
         box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
         min-width: 180px;
         max-width: 340px;
+        max-height: 60vh;
+        overflow-y: auto;
         padding: 4px 0;
         z-index: 1001;
     }
