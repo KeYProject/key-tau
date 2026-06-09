@@ -1,16 +1,22 @@
 <script lang="ts">
     import { untrack } from "svelte";
-    import type { Client, NodeId, ProofId, TreeNodeDesc } from "$lib/api";
+    import type { Client, NodeId, NodeStatus, ProofId, TreeNodeDesc } from "$lib/api";
     import ContextMenu from "$lib/components/ContextMenu.svelte";
     import NodeInfo from "$lib/components/proof_tree/NodeInfo.svelte";
 
     type Props = {
         appState: any;
-        onOpenInTab?: (nodeId: NodeId, label: string) => void;
-        onOpenInSplit?: (nodeId: NodeId, label: string) => void;
+        onOpenInTab?: (nodeId: NodeId, label: string, status: NodeStatus) => void;
+        onOpenInSplit?: (nodeId: NodeId, label: string, status: NodeStatus) => void;
     };
 
     let { appState, onOpenInTab, onOpenInSplit }: Props = $props();
+
+    /** Derive NodeStatus from a node's display name. */
+    function nodeStatus(node: TreeNodeDesc): NodeStatus {
+        const s = statusFromName(node.name);
+        return s === "open" ? "open" : s === "closed" ? "closed" : "inner";
+    }
 
     function nodeTabLabel(node: TreeNodeDesc): string {
         const name = node.name.length > 20 ? node.name.slice(0, 18) + '…' : node.name;
@@ -276,7 +282,10 @@
         }
         loadRoot(appState.client, appState.proof).then(() => {
             const next = findNextOpenGoal();
-            if (next) appState.active_node = next;
+            if (next) {
+                appState.active_node = next;
+                appState.active_node_status = "open";
+            }
         });
     });
 
@@ -356,7 +365,7 @@
                                     class:active={isActive(n.node)}
                                     class:open={statusFromName(n.node.name) === "open"}
                                     class:closed={statusFromName(n.node.name) === "closed"}
-                                    onclick={() => (appState.active_node = n.node.id)}
+                                    onclick={() => { appState.active_node = n.node.id; appState.active_node_status = nodeStatus(n.node); }}
                                     oncontextmenu={(e) => openCtxMenu(e, n.node)}
                                     onmouseenter={() => onNodeHoverEnter(n.node)}
                                     onmouseleave={onNodeHoverLeave}
@@ -407,7 +416,7 @@
                                         class:active={isActive(n.node)}
                                         class:open={statusFromName(n.node.name) === "open"}
                                         class:closed={statusFromName(n.node.name) === "closed"}
-                                        onclick={() => (appState.active_node = n.node.id)}
+                                        onclick={() => { appState.active_node = n.node.id; appState.active_node_status = nodeStatus(n.node); }}
                                         oncontextmenu={(e) => openCtxMenu(e, n.node)}
                                         onmouseenter={() => onNodeHoverEnter(n.node)}
                                         onmouseleave={onNodeHoverLeave}
@@ -503,7 +512,7 @@
         <button
             class="ctx-action"
             onclick={() => {
-                onOpenInTab?.(ctxMenu.node!.id, nodeTabLabel(ctxMenu.node!));
+                onOpenInTab?.(ctxMenu.node!.id, nodeTabLabel(ctxMenu.node!), nodeStatus(ctxMenu.node!));
                 ctxMenu.open = false;
             }}
         >
@@ -513,7 +522,7 @@
         <button
             class="ctx-action"
             onclick={() => {
-                onOpenInSplit?.(ctxMenu.node!.id, nodeTabLabel(ctxMenu.node!));
+                onOpenInSplit?.(ctxMenu.node!.id, nodeTabLabel(ctxMenu.node!), nodeStatus(ctxMenu.node!));
                 ctxMenu.open = false;
             }}
         >

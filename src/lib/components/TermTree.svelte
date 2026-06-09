@@ -1,5 +1,6 @@
 <script lang="ts">
     import {
+        type NodeStatus,
         type TermActionDesc,
         type NodeTextSpan,
         type NodeTextDesc,
@@ -13,11 +14,19 @@
     type Props = {
         appState: any;
         sequent: NodeTextDesc;
+        /**
+         * Classification of the node whose sequent is shown.
+         *  open   → taclets + macros allowed
+         *  inner  → macros only (server is still queried)
+         *  closed → no actions; server is NOT queried
+         *  null   → unknown, treat as open
+         */
+        nodeStatus?: NodeStatus | null;
         searchMatches?: Match[];
         currentMatchIdx?: number;
     };
 
-    let { appState, sequent, searchMatches = [], currentMatchIdx = 0 }: Props = $props();
+    let { appState, sequent, nodeStatus = null, searchMatches = [], currentMatchIdx = 0 }: Props = $props();
 
     // ── Term span expansion ───────────────────────────────────────────────────
 
@@ -214,18 +223,24 @@
     });
 
     function onClick(event: MouseEvent, index: number) {
+        // Closed leaves have no applicable rules; don't bother the server.
+        if (nodeStatus === "closed") return;
+
         const textStart = spans[index].textStart;
         appState.client
             .goalActions(sequent.id, textStart)
             .then((actions: TermActionDesc[]) => {
+                // Inner nodes: only macros may apply (no taclets, no "other").
+                const isInner = nodeStatus === "inner";
+
                 contextMenuState = {
                     open: true,
                     x: event.pageX,
                     y: event.pageY,
                     actions: {
-                        taclets: actions.filter((a) => a.kind === TermActionKind.Taclet),
+                        taclets: isInner ? [] : actions.filter((a) => a.kind === TermActionKind.Taclet),
                         macros:  actions.filter((a) => a.kind === TermActionKind.Macro),
-                        other:   actions.filter(
+                        other:   isInner ? [] : actions.filter(
                             (a) => a.kind !== TermActionKind.Taclet && a.kind !== TermActionKind.Macro,
                         ),
                     },
@@ -258,6 +273,7 @@
             class:span-hover={isMarked(index)}
             class:span-match={isMatchSpan(index)}
             class:span-match-current={isCurrentMatch(index)}
+            class:no-action={nodeStatus === "closed"}
         >{span.content}</button>
     {/each}
 
@@ -325,6 +341,11 @@
         font: inherit;
         cursor: pointer;
         border-radius: 2px;
+    }
+
+    /* Closed-leaf nodes have no applicable rules — don't imply interactivity. */
+    .tree button.no-action {
+        cursor: default;
     }
 
     .tree button.span-hover {

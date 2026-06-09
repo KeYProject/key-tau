@@ -73,7 +73,13 @@
             {#if activeTab}
                 <!-- Re-mount Sequent when the active tab changes so state is fresh -->
                 {#key activeTab.id}
-                    <Sequent {appState} pinnedNodeId={activeTab.nodeId} />
+                    <Sequent
+                        {appState}
+                        pinnedNodeId={activeTab.nodeId}
+                        nodeStatus={activeTab.nodeId
+                            ? (activeTab.nodeStatus ?? null)
+                            : appState.active_node_status}
+                    />
                 {/key}
             {/if}
         </Panel>

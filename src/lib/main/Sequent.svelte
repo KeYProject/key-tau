@@ -1,14 +1,20 @@
 <script lang="ts">
     import TermTree from "$lib/components/TermTree.svelte";
-    import type { Client, NodeId, NodeTextDesc, PrintOptions } from "../api";
+    import type { Client, NodeId, NodeStatus, NodeTextDesc, PrintOptions } from "../api";
 
     type Props = {
         appState: any;
         /** When set, display this node instead of following appState.active_node. */
         pinnedNodeId?: NodeId | null;
+        /**
+         * Classification of the displayed node. Controls whether interactive
+         * term actions (taclets, macros) are offered to the user.
+         * null means "unknown" — the component defaults to allowing all actions.
+         */
+        nodeStatus?: NodeStatus | null;
     };
 
-    let { appState, pinnedNodeId = null }: Props = $props();
+    let { appState, pinnedNodeId = null, nodeStatus = null }: Props = $props();
 
     /** The node whose sequent we display: pinned takes priority over active selection. */
     const effectiveNodeId = $derived(pinnedNodeId ?? appState.active_node);
@@ -161,7 +167,7 @@
         <code class="character-width-estimator" bind:this={charWidthEstimatorEl}>x</code>
 
         <!-- NOTE: That all of this is on a single line is deliberate: the pre element is whitespace/tab sensitive. -->
-        <pre><code>{#if sequent?.sequent && sequent?.terms}{#key sequent}<TermTree {appState} {sequent} searchMatches={matches} {currentMatchIdx} />{/key}{:else}<span>{"<no sequent loaded>"}</span>{/if}</code></pre>
+        <pre><code>{#if sequent?.sequent && sequent?.terms}{#key sequent}<TermTree {appState} {sequent} {nodeStatus} searchMatches={matches} {currentMatchIdx} />{/key}{:else}<span>{"<no sequent loaded>"}</span>{/if}</code></pre>
     </div>
 </div>
 

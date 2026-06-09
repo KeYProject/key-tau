@@ -2,7 +2,7 @@
     import { onMount } from "svelte";
     import Header from "$lib/components/header/Header.svelte";
     import StatusBar from "$lib/components/StatusBar.svelte";
-    import { Client, type ConnectionConfig, type NodeId } from "$lib/api";
+    import { Client, type ConnectionConfig, type NodeId, type NodeStatus } from "$lib/api";
     import ProofTree from "$lib/main/ProofTree.svelte";
     import GoalsPanel from "$lib/main/GoalsPanel.svelte";
     import Panel from "$lib/main/Panel.svelte";
@@ -25,6 +25,7 @@
         client: new Client(),
         proof: null,
         active_node: null,
+        active_node_status: null,
         proofTreeChanged: new ReactiveSignal(),
         capabilities: getBackend($preferences.flavor).capabilities,
     });
@@ -62,17 +63,17 @@
     let sequentColumns = $state<SequentColumn[]>(makeDefaultColumns());
     let sequentAreaEl: HTMLDivElement | null = $state(null);
 
-    function openInTab(nodeId: NodeId, label: string) {
+    function openInTab(nodeId: NodeId, label: string, nodeStatus?: NodeStatus) {
         // Add a new pinned tab to the first column and make it active.
         const col = sequentColumns[0];
-        const newTab: SequentTab = { id: `tab-${Date.now()}`, nodeId, label };
+        const newTab: SequentTab = { id: `tab-${Date.now()}`, nodeId, label, nodeStatus };
         col.tabs.push(newTab);
         col.activeTabId = newTab.id;
     }
 
-    function openInSplit(nodeId: NodeId, label: string) {
+    function openInSplit(nodeId: NodeId, label: string, nodeStatus?: NodeStatus) {
         // Split the last column's flex in half and give half to the new column.
-        const newTab: SequentTab = { id: `tab-${Date.now()}`, nodeId, label };
+        const newTab: SequentTab = { id: `tab-${Date.now()}`, nodeId, label, nodeStatus };
         const lastCol = sequentColumns[sequentColumns.length - 1];
         const sharedFlex = lastCol.flex / 2;
         lastCol.flex = sharedFlex;

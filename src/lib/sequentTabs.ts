@@ -1,4 +1,4 @@
-import type { NodeId } from './api';
+import type { NodeId, NodeStatus } from './api';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -7,6 +7,8 @@ export type SequentTab = {
     /** null → follows appState.active_node; non-null → pinned to this node */
     nodeId: NodeId | null;
     label: string;
+    /** Only set for pinned tabs — tells Sequent whether to allow interactive actions. */
+    nodeStatus?: NodeStatus;
 };
 
 export type SequentColumn = {

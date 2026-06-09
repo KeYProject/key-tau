@@ -207,6 +207,14 @@ export type TreeNodeDesc = {
     name: string;
 };
 
+/**
+ * Classification of a proof-tree node.
+ *  open  – open leaf goal (taclets + macros applicable)
+ *  closed – closed leaf goal (nothing applicable)
+ *  inner – inner node with children (only macros may apply)
+ */
+export type NodeStatus = "open" | "closed" | "inner";
+
 export type PrintOptions = {
     unicode: boolean;
     width: number;
