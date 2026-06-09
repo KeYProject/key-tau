@@ -55,8 +55,32 @@
     let viewportHeight = $state(500);
     let containerEl: HTMLDivElement | null = $state(null);
 
-    type CtxMenu = { open: boolean; x: number; y: number; node: TreeNodeDesc | null };
-    let ctxMenu = $state<CtxMenu>({ open: false, x: 0, y: 0, node: null });
+    type CtxMenu = {
+        open: boolean;
+        x: number;
+        y: number;
+        node: TreeNodeDesc | null;
+        pruning: boolean;
+        pruneError: string | null;
+    };
+    let ctxMenu = $state<CtxMenu>({
+        open: false, x: 0, y: 0, node: null, pruning: false, pruneError: null,
+    });
+
+    // ── Node-info hover pane ───────────────────────────────────────────────
+
+    let hoveredNode = $state<TreeNodeDesc | null>(null);
+    let tacletPaneOpen = $state(true);
+    let _hoverTimer: ReturnType<typeof setTimeout> | null = null;
+
+    function onNodeHoverEnter(node: TreeNodeDesc) {
+        if (_hoverTimer !== null) { clearTimeout(_hoverTimer); _hoverTimer = null; }
+        _hoverTimer = setTimeout(() => { hoveredNode = node; _hoverTimer = null; }, 180);
+    }
+
+    function onNodeHoverLeave() {
+        if (_hoverTimer !== null) { clearTimeout(_hoverTimer); _hoverTimer = null; }
+    }
 
     // ── Virtual scroll derived ─────────────────────────────────────────────
 
@@ -200,7 +224,21 @@
 
     function openCtxMenu(e: MouseEvent, node: TreeNodeDesc) {
         e.preventDefault();
-        ctxMenu = { open: true, x: e.clientX, y: e.clientY, node };
+        ctxMenu = { open: true, x: e.clientX, y: e.clientY, node, pruning: false, pruneError: null };
+    }
+
+    async function pruneNode() {
+        if (!ctxMenu.node) return;
+        ctxMenu.pruning = true;
+        ctxMenu.pruneError = null;
+        try {
+            await appState.client.proofPruneTo(ctxMenu.node.id);
+            ctxMenu.open = false;
+            appState.proofTreeChanged.notify();
+        } catch (err: any) {
+            ctxMenu.pruneError = err.toString();
+            ctxMenu.pruning = false;
+        }
     }
 
     // ── Initial load + auto-navigation ────────────────────────────────────
@@ -312,6 +350,8 @@
                                     class:closed={statusFromName(n.node.name) === "closed"}
                                     onclick={() => (appState.active_node = n.node.id)}
                                     oncontextmenu={(e) => openCtxMenu(e, n.node)}
+                                    onmouseenter={() => onNodeHoverEnter(n.node)}
+                                    onmouseleave={onNodeHoverLeave}
                                 >
                                     <span class="status-dot status-{statusFromName(n.node.name)}"></span>
                                     <span class="node-label">
@@ -361,6 +401,8 @@
                                         class:closed={statusFromName(n.node.name) === "closed"}
                                         onclick={() => (appState.active_node = n.node.id)}
                                         oncontextmenu={(e) => openCtxMenu(e, n.node)}
+                                        onmouseenter={() => onNodeHoverEnter(n.node)}
+                                        onmouseleave={onNodeHoverLeave}
                                     >
                                         <span class="status-dot status-{statusFromName(n.node.name)}"></span>
                                         <span class="node-label">
@@ -386,42 +428,90 @@
             {/if}
         </div>
     {/if}
+
+    <!-- ── Taclet / Node-info pane (collapsible, below the tree) ── -->
+    <div class="taclet-pane">
+        <button
+            class="taclet-header"
+            onclick={() => (tacletPaneOpen = !tacletPaneOpen)}
+            title={tacletPaneOpen ? "Collapse node info" : "Expand node info"}
+        >
+            <span class="taclet-toggle">{tacletPaneOpen ? "▾" : "▸"}</span>
+            <span class="taclet-title">Node Info</span>
+            {#if hoveredNode && !tacletPaneOpen}
+                <span class="taclet-hint">
+                    {hoveredNode.name.length > 24
+                        ? hoveredNode.name.slice(0, 22) + "…"
+                        : hoveredNode.name}
+                </span>
+            {/if}
+        </button>
+        {#if tacletPaneOpen}
+            <div class="taclet-content">
+                {#if hoveredNode}
+                    {#key hoveredNode.id.nodeId}
+                        <NodeInfo
+                            {appState}
+                            nodeId={hoveredNode.id}
+                            nodeName={hoveredNode.name}
+                        />
+                    {/key}
+                {:else}
+                    <div class="taclet-empty">Hover a node to see its info</div>
+                {/if}
+            </div>
+        {/if}
+    </div>
 </div>
 
+<!-- ── Context menu: actions only, no info dump ── -->
 <ContextMenu
     open={ctxMenu.open}
     positionX={ctxMenu.x}
     positionY={ctxMenu.y}
     onClose={() => (ctxMenu.open = false)}
 >
-    <div class="ctx-content">
-        <NodeInfo
-            {appState}
-            nodeId={ctxMenu.node?.id ?? null}
-            nodeName={ctxMenu.node?.name ?? null}
-        />
-        {#if ctxMenu.node}
-            <div class="ctx-open-actions">
-                <button
-                    class="ctx-open-btn"
-                    onclick={() => {
-                        onOpenInTab?.(ctxMenu.node!.id, nodeTabLabel(ctxMenu.node!));
-                        ctxMenu.open = false;
-                    }}
-                >
-                    <span class="ctx-open-icon">⊕</span> Open in New Tab
-                </button>
-                <button
-                    class="ctx-open-btn"
-                    onclick={() => {
-                        onOpenInSplit?.(ctxMenu.node!.id, nodeTabLabel(ctxMenu.node!));
-                        ctxMenu.open = false;
-                    }}
-                >
-                    <span class="ctx-open-icon">⧉</span> Open in New Split
-                </button>
-            </div>
+    <div class="ctx-menu">
+        <div class="ctx-section-label">
+            #{ctxMenu.node?.id.nodeId} — {ctxMenu.node?.name ?? ""}
+        </div>
+
+        <div class="ctx-divider"></div>
+
+        <button
+            class="ctx-action"
+            onclick={pruneNode}
+            disabled={ctxMenu.pruning}
+        >
+            <span class="ctx-icon">✂</span>
+            <span>{ctxMenu.pruning ? "Pruning…" : "Prune to Here"}</span>
+        </button>
+        {#if ctxMenu.pruneError}
+            <div class="ctx-error-msg">{ctxMenu.pruneError}</div>
         {/if}
+
+        <div class="ctx-divider"></div>
+
+        <button
+            class="ctx-action"
+            onclick={() => {
+                onOpenInTab?.(ctxMenu.node!.id, nodeTabLabel(ctxMenu.node!));
+                ctxMenu.open = false;
+            }}
+        >
+            <span class="ctx-icon">⊕</span>
+            <span>Open in New Tab</span>
+        </button>
+        <button
+            class="ctx-action"
+            onclick={() => {
+                onOpenInSplit?.(ctxMenu.node!.id, nodeTabLabel(ctxMenu.node!));
+                ctxMenu.open = false;
+            }}
+        >
+            <span class="ctx-icon">⧉</span>
+            <span>Open in New Split</span>
+        </button>
     </div>
 </ContextMenu>
 
@@ -671,47 +761,133 @@
         font-size: 0.92em;
     }
 
-    .ctx-content {
-        min-width: 260px;
-        max-width: 420px;
-        padding: 10px 12px;
-    }
-
-    /* ── "Open in …" action strip ── */
-    .ctx-open-actions {
+    /* ── Taclet / Node-info pane ── */
+    .taclet-pane {
+        flex-shrink: 0;
+        border-top: 1px solid var(--c-border);
         display: flex;
         flex-direction: column;
-        gap: 4px;
-        padding-top: 8px;
-        margin-top: 6px;
-        border-top: 1px solid var(--c-border);
+        /* Allow the pane to shrink the tree scroll area but not exceed ~40% of Panel */
+        max-height: 40%;
     }
 
-    .ctx-open-btn {
+    .taclet-header {
         display: flex;
         align-items: center;
-        gap: 7px;
+        gap: 6px;
         width: 100%;
-        padding: 6px 10px;
-        border-radius: 6px;
-        border: 1px solid var(--c-border);
+        padding: 5px 6px;
         background: transparent;
+        border: none;
         color: var(--c-text);
-        font-size: 12px;
-        font-weight: 500;
+        font-size: 0.85em;
         cursor: pointer;
         text-align: left;
-        transition: background 80ms ease, border-color 80ms ease;
-    }
-
-    .ctx-open-btn:hover {
-        background: var(--c-hover-bg);
-        border-color: var(--c-border-hover);
-    }
-
-    .ctx-open-icon {
-        font-size: 13px;
         opacity: 0.7;
         flex-shrink: 0;
+    }
+
+    .taclet-header:hover {
+        opacity: 1;
+        background: var(--c-hover-bg);
+    }
+
+    .taclet-toggle {
+        font-size: 0.85em;
+        width: 10px;
+        flex-shrink: 0;
+    }
+
+    .taclet-title {
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.3px;
+        font-size: 0.85em;
+    }
+
+    .taclet-hint {
+        font-size: 0.8em;
+        opacity: 0.55;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        min-width: 0;
+        font-style: italic;
+    }
+
+    .taclet-content {
+        overflow-y: auto;
+        flex: 1;
+        min-height: 0;
+        padding: 0 8px 8px;
+    }
+
+    .taclet-empty {
+        padding: 14px 10px;
+        font-size: 0.85em;
+        opacity: 0.38;
+        text-align: center;
+    }
+
+    /* ── Context menu: compact action list ── */
+    .ctx-menu {
+        min-width: 210px;
+        padding: 4px 0;
+    }
+
+    .ctx-section-label {
+        padding: 5px 14px 4px;
+        font-size: 11px;
+        opacity: 0.45;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        max-width: 260px;
+    }
+
+    .ctx-divider {
+        height: 1px;
+        background: var(--c-border);
+        margin: 3px 0;
+    }
+
+    .ctx-action {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        width: 100%;
+        padding: 6px 14px;
+        background: transparent;
+        border: none;
+        color: var(--c-text);
+        font-size: 13px;
+        cursor: pointer;
+        text-align: left;
+    }
+
+    .ctx-action:hover:not(:disabled) {
+        background: var(--c-hover-bg);
+    }
+
+    .ctx-action:disabled {
+        opacity: 0.4;
+        cursor: default;
+    }
+
+    .ctx-icon {
+        width: 15px;
+        text-align: center;
+        font-size: 12px;
+        opacity: 0.65;
+        flex-shrink: 0;
+    }
+
+    .ctx-error-msg {
+        font-size: 11px;
+        color: #ff7070;
+        padding: 1px 14px 4px 38px;
+        line-height: 1.35;
+        word-break: break-word;
+        max-width: 260px;
     }
 </style>

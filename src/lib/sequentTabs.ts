@@ -1,0 +1,24 @@
+import type { NodeId } from './api';
+
+// ── Types ─────────────────────────────────────────────────────────────────────
+
+export type SequentTab = {
+    id: string;
+    /** null → follows appState.active_node; non-null → pinned to this node */
+    nodeId: NodeId | null;
+    label: string;
+};
+
+export type SequentColumn = {
+    id: string;
+    tabs: SequentTab[];
+    activeTabId: string;
+};
+
+// ── Factories ─────────────────────────────────────────────────────────────────
+
+/** Returns the default layout: one column with one "following" tab. */
+export function makeDefaultColumns(): SequentColumn[] {
+    const first: SequentTab = { id: 'tab-0', nodeId: null, label: 'Sequent' };
+    return [{ id: 'col-0', tabs: [first], activeTabId: first.id }];
+}
