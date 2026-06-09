@@ -33,13 +33,13 @@ export class Client {
             $class: "org.keyproject.key.api.data.LoadParams",
         };
 
-        if (params.bootClassPath) {
-            framed.bootClassPath = { uri: params.bootClassPath };
-        }
+        // if (params.bootClassPath) {
+        //     framed.bootClassPath = { uri: params.bootClassPath };
+        // }
 
-        if (params.classPath) {
-            framed.classPath = params.classPath.map((x) => ({ uri: x }));
-        }
+        // if (params.classPath) {
+        //     framed.classPath = params.classPath.map((x) => ({ uri: x }));
+        // }
 
         if (params.includes) {
             framed.includes = params.includes.map((x) => ({ uri: x }));
@@ -155,9 +155,9 @@ export type PrintOptions = {
 
 export type NodeTextDesc = {
     id: NodeTextId;
-    result: string;
+    sequent: string;
     terms: NodeTextSpan[];
-    tacletApplicationInfo: string | null;
+    tacletAppInfo: string | null;
 };
 
 export type NodeTextSpan = {
@@ -185,16 +185,12 @@ export type NodeDesc = {
 
 export type LoadParams = {
     problemFile: string;
-    classPath: string[] | null;
-    bootClassPath: string | null;
     includes: string[] | null;
 };
 
 // If null, the server chooses the default value.
 export type StrategyOptions = {
     method: string | null;
-    dep: string | null;
-    query: string | null;
     nonLinArith: string | null;
     stopMode: string | null;
     maxSteps: number;

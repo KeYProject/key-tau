@@ -26,6 +26,7 @@
         startIndex: number,
         textStart: number,
     ): Span[] {
+        if (!terms) return []; 
         terms.sort((a, b) => a.start - b.start);
 
         let output: Span[] = [];
@@ -48,7 +49,7 @@
             if (s.length != 0) {
                 let subterms = expandTerms(
                     s,
-                    term.children,
+                    term.children || [],
                     startIndex + output.length,
                     textStart + term.start,
                 );
@@ -79,7 +80,7 @@
         return output;
     }
 
-    const spans = expandTerms(sequent.result, sequent.terms, 0, 0);
+    const spans = expandTerms(sequent.sequent, sequent.terms, 0, 0);
     let hoveredElement = $state<number | null>(null);
 
     function onMouseOver(index: number) {
@@ -127,9 +128,10 @@
     function onClick(event: MouseEvent, index: number) {
         const textStart = spans[index].textStart;
 
-        appState.client
+        appState.client 
             .goalActions(sequent.id, textStart)
             .then((actions: TermActionDesc[]) => {
+                console.log("actions:", JSON.stringify(actions));
                 const taclets = actions.filter(
                     (a) => a.kind === TermActionKind.Taclet,
                 );

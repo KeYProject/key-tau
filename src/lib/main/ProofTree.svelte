@@ -153,6 +153,33 @@
         return matchesSearch(node.node) || hasMatchingDescendant(index);
     }
 
+    function findNextActiveNode(n: Node[], activeNodeId: any) {
+        const currentIndex = n.findIndex(
+            (item) =>
+                item.kind === "real" &&
+                Number(item.node.id.nodeId) === Number(activeNodeId?.nodeId),
+        );
+        if (currentIndex === -1) return null;
+
+        // First pass: find an OPEN GOAL node
+        for (let i = currentIndex + 1; i < n.length; i++) {
+            const item = n[i];
+            if (item.kind !== "real") continue;
+            if (item.node.name.toUpperCase().includes("OPEN"))
+                return item.node.id;
+        }
+
+        // Second pass: find a leaf
+        for (let i = currentIndex + 1; i < n.length; i++) {
+            const item = n[i];
+            if (item.kind !== "real") continue;
+            const next = n[i + 1];
+            if (!next || next.depth <= item.depth) return item.node.id;
+        }
+
+        return null;
+    }
+
     async function loadTreeCollapsed(client: any, proof: any): Promise<Node[]> {
         const out: Node[] = [];
 
@@ -203,13 +230,11 @@
 
     $effect(() => {
         $waker;
-
-        if (appState.proof == null) {
-            return;
-        }
-
+        if (appState.proof == null) return;
         loadTreeCollapsed(appState.client, appState.proof).then((n) => {
+            const next = findNextActiveNode(n, appState.active_node);
             nodes = n;
+            if (next) appState.active_node = next;
         });
     });
 </script>
@@ -232,7 +257,7 @@
     </div>
 
     <ul class="node-list">
-        {#each nodes as item, index}
+        {#each nodes as item, index (item.kind === "real" ? item.node.id.nodeId : `v-${index}`)}
             {#if shouldShowNode(index)}
                 <li style="margin-left: {item.depth * 14}px;">
                     {#if item.kind === "real"}

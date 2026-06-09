@@ -55,6 +55,7 @@ async fn run_cmd(
     mut channel: mpsc::UnboundedReceiver<(String, Value, oneshot::Sender<Value>)>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let mut child = async_process::Command::new("java")
+        .arg("-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=*:5005,quiet=y")
         .arg("-jar")
         .arg(&jar_path)
         .arg("--std")
@@ -98,6 +99,7 @@ async fn run_cmd(
                 inflight.insert(id, resp_tx);
             }
             msg = reader.recv().fuse() => {
+                
                 let msg = msg.unwrap();
 
                 match msg {

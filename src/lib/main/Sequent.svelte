@@ -30,6 +30,7 @@
         };
 
         const seq = await client.goalPrint(node, options);
+
         return seq;
     }
 
@@ -59,9 +60,13 @@
             appState.proof,
             appState.active_node,
             width,
-        ).then((seq) => {
-            sequent = seq;
-        });
+        )
+            .then((seq) => {
+                sequent = seq;
+            })
+            .catch((err) => {
+                console.error("fetchSequent failed:", err);
+            });
     });
 </script>
 
@@ -78,7 +83,10 @@
 
         <!-- NOTE: That all of this is on a single line is deliberate: the pre element is whitespace/tab sensitive. -->
         <pre><code
-                >{#if sequent}{#key sequent}<TermTree {appState} {sequent} />
+                >{#if sequent?.sequent && sequent?.terms}{#key sequent}<TermTree
+                            {appState}
+                            {sequent}
+                        />
                     {/key}{:else}<span>{"<no sequent loaded>"}</span>
                 {/if}</code
             ></pre>

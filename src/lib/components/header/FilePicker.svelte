@@ -9,8 +9,8 @@
             directory: false,
             filters: [
                 {
-                    name: ".key, .proof, .rs, Cargo.toml",
-                    extensions: ["key", "proof", "rs", "Cargo.toml"],
+                    name: ".key, .proof, .sol",
+                    extensions: ["key", "proof", "sol"],
                 },
                 // This filter allows any file with any extension to
                 // be selected.
