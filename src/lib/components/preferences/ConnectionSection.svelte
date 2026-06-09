@@ -34,6 +34,8 @@
                 Preferred: survives UI restarts without restarting the server.
             </span>
             {#if draft.mode === 'local-tcp'}
+                <!-- svelte-ignore a11y_click_events_have_key_events -->
+                <!-- svelte-ignore a11y_no_static_element_interactions -->
                 <div class="inline-field" onclick={(e) => e.preventDefault()}>
                     <label for="p-local-port">Port</label>
                     <input
@@ -55,6 +57,8 @@
                 No JAR needed.
             </span>
             {#if draft.mode === 'tcp'}
+                <!-- svelte-ignore a11y_click_events_have_key_events -->
+                <!-- svelte-ignore a11y_no_static_element_interactions -->
                 <div class="inline-fields" onclick={(e) => e.preventDefault()}>
                     <div class="inline-field wide">
                         <label for="p-host">Host</label>

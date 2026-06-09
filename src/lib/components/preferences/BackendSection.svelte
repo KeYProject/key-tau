@@ -40,6 +40,8 @@
                 <span class="opt-desc">{b.description}</span>
                 <!-- JAR row — always visible for the selected backend, hidden for others -->
                 {#if draft.flavor === b.id}
+                    <!-- svelte-ignore a11y_click_events_have_key_events -->
+                    <!-- svelte-ignore a11y_no_static_element_interactions -->
                     <div class="jar-row" onclick={(e) => e.preventDefault()}>
                         <span class="jar-label">Server JAR</span>
                         {#if jar}

@@ -57,9 +57,9 @@ export class Client {
     }
 
     /**
-     * Store the connection config and jar path.
+     * Store the connection config and jar path, then connect/spawn.
      * For TCP: connects immediately.
-     * For local: deferred until the first `load()` call (lazy JVM start).
+     * For local modes with a configured JAR: spawns the server immediately.
      *
      * @param jarPath  Path to api.jar (local mode only).  Null/undefined = no jar
      *                 configured; local mode will silently skip connecting.
@@ -68,14 +68,10 @@ export class Client {
         this._config = config;
         this._jarPath = jarPath ?? null;
         this._serverStarted = false;
-        if (config.type === "tcp") {
-            this._setStatus("connecting");
-            await invoke("connect", { config, jarPath: null });
-            this._serverStarted = true;
-            this._setStatus("connected");
+        if (config.type === "tcp" || jarPath) {
+            await this.ensureServerStarted();
         } else {
-            // Local modes: deferred until first load().
-            // If no jar is configured we simply stay disconnected.
+            // Local mode without a configured jar: stay disconnected.
             this._setStatus("disconnected");
         }
     }
@@ -92,9 +88,14 @@ export class Client {
                 throw e;
             }
             this._setStatus("connecting");
-            await invoke("connect", { config: this._config, jarPath: this._jarPath ?? null });
-            this._serverStarted = true;
-            this._setStatus("connected");
+            try {
+                await invoke("connect", { config: this._config, jarPath: this._jarPath ?? null });
+                this._serverStarted = true;
+                this._setStatus("connected");
+            } catch (err) {
+                this._setStatus("disconnected");
+                throw err;
+            }
         }
     }
 

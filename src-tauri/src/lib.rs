@@ -27,9 +27,9 @@ pub fn run() {
             app.manage(State {
                 prover: Mutex::new(ProverState::disconnected()),
             });
-            let window = app.get_webview_window("main").unwrap();
+            let _window = app.get_webview_window("main").unwrap();
             #[cfg(debug_assertions)]
-            window.open_devtools();
+            _window.open_devtools();
             Ok(())
         })
         .run(tauri::generate_context!())

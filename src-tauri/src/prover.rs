@@ -300,7 +300,7 @@ async fn run_tcp(
 ) -> Result<(), Box<dyn std::error::Error>> {
     use async_io::Async;
     use std::net::{TcpStream as StdTcpStream, ToSocketAddrs};
-    use tokio::time::{sleep, Duration};
+    use std::time::Duration;
 
     let addr = (host, port)
         .to_socket_addrs()?
@@ -318,7 +318,9 @@ async fn run_tcp(
             "TCP connect timeout".into();
         let mut connected = None;
         for attempt in 0..MAX {
-            if attempt > 0 { sleep(Duration::from_millis(500)).await; }
+            // Use async_io::Timer — this worker runs inside async_io::block_on,
+            // not a Tokio runtime, so tokio::time::sleep would panic here.
+            if attempt > 0 { async_io::Timer::after(Duration::from_millis(500)).await; }
             match Async::<StdTcpStream>::connect(addr).await {
                 Ok(s) => { connected = Some(s); break; }
                 Err(e) => {
