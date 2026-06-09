@@ -1,6 +1,7 @@
 <script lang="ts">
     import TermTree from "$lib/components/TermTree.svelte";
     import type { Client, NodeId, NodeStatus, NodeTextDesc, PrintOptions } from "../api";
+    import { kbd } from "$lib/shortcuts";
 
     type Props = {
         appState: any;
@@ -137,7 +138,7 @@
     <div class="sequent-header">
         <h3>Sequent</h3>
         {#if !showSearch}
-            <button class="search-open-btn" onclick={openSearch} title="Search (⌘F)">⌕</button>
+            <button class="search-open-btn" onclick={openSearch} title="Search ({kbd('mod+F')})">⌕</button>
         {/if}
     </div>
 
@@ -156,7 +157,7 @@
                     {matches.length === 0 ? "No matches" : `${currentMatchIdx + 1} / ${matches.length}`}
                 {/if}
             </span>
-            <button class="search-nav-btn" onclick={prevMatch} disabled={matches.length === 0} title="Previous match (⇧Enter)">‹</button>
+            <button class="search-nav-btn" onclick={prevMatch} disabled={matches.length === 0} title="Previous match ({kbd('shift+Enter')})">‹</button>
             <button class="search-nav-btn" onclick={nextMatch} disabled={matches.length === 0} title="Next match (Enter)">›</button>
             <button class="search-close-btn" onclick={closeSearch} title="Close (Escape)">✕</button>
         </div>

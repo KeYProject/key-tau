@@ -2,69 +2,27 @@
     import ThemeToggle from "./ThemeToggle.svelte";
     import Menu from "./Menu.svelte";
     import FilePicker from "./FilePicker.svelte";
-    import { save } from "@tauri-apps/plugin-dialog";
     import type { AppState } from "$lib/AppState.svelte.ts";
-
-    const RECENT_KEY = "keyui.recentFiles";
-    const MAX_RECENT = 10;
+    import { kbd } from "$lib/shortcuts";
 
     type Props = {
         appState: AppState;
-        onError: (err: string) => void;
+        recentFiles: string[];
+        onOpenFile: (path: string) => void;
+        onSave: () => void;
+        onReopenLast: () => void;
         onOpenPreferences: () => void;
     };
 
-    let { appState, onError, onOpenPreferences }: Props = $props();
+    let { appState, recentFiles, onOpenFile, onSave, onReopenLast, onOpenPreferences }: Props = $props();
 
     let fileMenuOpen = $state(false);
     let viewMenuOpen = $state(false);
     let themeToggle: ReturnType<typeof ThemeToggle> | undefined = $state();
 
-    let recentFiles = $state<string[]>(loadRecentFiles());
-
-    function loadRecentFiles(): string[] {
-        try {
-            return JSON.parse(localStorage.getItem(RECENT_KEY) ?? "[]");
-        } catch {
-            return [];
-        }
-    }
-
-    function pushRecentFile(path: string) {
-        const updated = [path, ...recentFiles.filter((f) => f !== path)].slice(0, MAX_RECENT);
-        recentFiles = updated;
-        localStorage.setItem(RECENT_KEY, JSON.stringify(updated));
-    }
-
     function closeMenus() {
         fileMenuOpen = false;
         viewMenuOpen = false;
-    }
-
-    async function openKeyFile(path: string) {
-        closeMenus();
-        const id = await appState.client.load({ problemFile: path });
-        appState.proof = id;
-        const root = await appState.client.proofTreeRoot(id);
-        appState.active_node = root.id;
-        pushRecentFile(path);
-    }
-
-    function tryOpenKeyFile(path: string) {
-        openKeyFile(path).catch((err) => onError(err.toString()));
-    }
-
-    async function saveProof() {
-        closeMenus();
-        if (!appState.proof) return;
-        try {
-            const path = await save({
-                filters: [{ name: "Proof files", extensions: ["proof"] }],
-            });
-            if (path) await appState.client.saveProof(appState.proof, path);
-        } catch (err: any) {
-            onError(err.toString());
-        }
     }
 
     function basename(path: string): string {
@@ -92,17 +50,27 @@
                 <Menu>
                     <ul class="dropdown">
                         <li>
-                            <FilePicker action={tryOpenKeyFile}>
+                            <FilePicker action={(p) => { closeMenus(); onOpenFile(p); }}>
                                 <span class="menu-label">Open…</span>
-                                <span class="menu-shortcut">⌘O</span>
+                                <span class="menu-shortcut">{kbd("mod+O")}</span>
                             </FilePicker>
+                        </li>
+                        <li>
+                            <button
+                                class="dropdown-btn"
+                                onclick={() => { closeMenus(); onReopenLast(); }}
+                                disabled={recentFiles.length === 0}
+                            >
+                                <span class="menu-label">Reopen Last File</span>
+                                <span class="menu-shortcut">{kbd("mod+shift+O")}</span>
+                            </button>
                         </li>
                         {#if recentFiles.length > 0}
                             <li class="separator"></li>
                             <li class="menu-section-label">Recent Files</li>
                             {#each recentFiles as path}
                                 <li>
-                                    <button class="dropdown-btn" onclick={() => tryOpenKeyFile(path)} title={path}>
+                                    <button class="dropdown-btn" onclick={() => { closeMenus(); onOpenFile(path); }} title={path}>
                                         <span class="menu-label">{basename(path)}</span>
                                     </button>
                                 </li>
@@ -113,11 +81,11 @@
                         <li>
                             <button
                                 class="dropdown-btn"
-                                onclick={saveProof}
+                                onclick={() => { closeMenus(); onSave(); }}
                                 disabled={!appState.proof}
                             >
                                 <span class="menu-label">Save…</span>
-                                <span class="menu-shortcut">⌘S</span>
+                                <span class="menu-shortcut">{kbd("mod+S")}</span>
                             </button>
                         </li>
                         {/if}
@@ -128,7 +96,7 @@
                                 onclick={() => { closeMenus(); onOpenPreferences(); }}
                             >
                                 <span class="menu-label">Preferences…</span>
-                                <span class="menu-shortcut">⌘,</span>
+                                <span class="menu-shortcut">{kbd("mod+,")}</span>
                             </button>
                         </li>
                     </ul>
@@ -150,7 +118,7 @@
                         <li>
                             <button class="dropdown-btn" onclick={() => { themeToggle?.toggle(); closeMenus(); }}>
                                 <span class="menu-label">Toggle Theme</span>
-                                <span class="menu-shortcut">⌘T</span>
+                                <span class="menu-shortcut">{kbd("mod+T")}</span>
                             </button>
                         </li>
                     </ul>

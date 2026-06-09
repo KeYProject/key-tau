@@ -79,8 +79,13 @@
     let hoveredNode = $state<TreeNodeDesc | null>(null);
     let tacletPaneOpen = $state(true);
     let _hoverTimer: ReturnType<typeof setTimeout> | null = null;
+    // Suppress hover changes during scroll (elastic scroll re-creates rows, firing
+    // spurious mouseenter/mouseleave events that make NodeInfo flicker).
+    let _isScrolling = false;
+    let _scrollEndTimer: ReturnType<typeof setTimeout> | null = null;
 
     function onNodeHoverEnter(node: TreeNodeDesc) {
+        if (_isScrolling) return;
         if (_hoverTimer !== null) { clearTimeout(_hoverTimer); _hoverTimer = null; }
         _hoverTimer = setTimeout(() => { hoveredNode = node; _hoverTimer = null; }, 180);
     }
@@ -300,6 +305,12 @@
 
     function onScroll(e: Event) {
         scrollTop = (e.target as HTMLElement).scrollTop;
+        // Mark scrolling active and cancel any pending hover change.
+        _isScrolling = true;
+        if (_hoverTimer !== null) { clearTimeout(_hoverTimer); _hoverTimer = null; }
+        if (_scrollEndTimer !== null) clearTimeout(_scrollEndTimer);
+        // After 120 ms of no scroll events, allow hover to work again.
+        _scrollEndTimer = setTimeout(() => { _isScrolling = false; _scrollEndTimer = null; }, 120);
     }
 
     // Scroll active node into view.

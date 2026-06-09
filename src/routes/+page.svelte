@@ -1,6 +1,7 @@
 <script lang="ts">
     import { onMount, onDestroy } from "svelte";
     import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+    import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
     import Header from "$lib/components/header/Header.svelte";
     import StatusBar from "$lib/components/StatusBar.svelte";
     import { Client, type ConnectionConfig, type NodeId, type NodeStatus } from "$lib/api";
@@ -15,6 +16,7 @@
     import type { AppState } from "$lib/AppState.svelte.ts";
     import { ReactiveSignal } from "$lib/reactive.svelte";
     import { preferences, effectiveFont } from "$lib/preferences";
+    import { kbd } from "$lib/shortcuts";
     import { getBackend } from "$lib/backends/registry";
     import {
         makeDefaultColumns,
@@ -39,6 +41,64 @@
 
     let errorState: string | null = $state(null);
     let showPreferencesDialog = $state(false);
+
+    // ── Recent files ─────────────────────────────────────────────────────────
+
+    const RECENT_KEY = "keyui.recentFiles";
+    const MAX_RECENT = 10;
+
+    let recentFiles = $state<string[]>((() => {
+        try { return JSON.parse(localStorage.getItem(RECENT_KEY) ?? "[]"); }
+        catch { return []; }
+    })());
+
+    function pushRecentFile(path: string) {
+        const updated = [path, ...recentFiles.filter((f) => f !== path)].slice(0, MAX_RECENT);
+        recentFiles = updated;
+        localStorage.setItem(RECENT_KEY, JSON.stringify(updated));
+    }
+
+    // ── File operations ───────────────────────────────────────────────────────
+
+    async function openKeyFile(path: string) {
+        try {
+            const id = await appState.client.load({ problemFile: path, includes: null });
+            appState.proof = id;
+            const root = await appState.client.proofTreeRoot(id);
+            appState.active_node = root.id;
+            pushRecentFile(path);
+        } catch (err: any) {
+            errorState = err.toString();
+        }
+    }
+
+    async function openFilePicker() {
+        const path = await openDialog({
+            multiple: false,
+            directory: false,
+            filters: [
+                { name: "Key files", extensions: ["key", "proof", "sol"] },
+                { name: "All Files", extensions: ["*"] },
+            ],
+        });
+        if (path != null) openKeyFile(path);
+    }
+
+    function reopenLast() {
+        if (recentFiles.length > 0) openKeyFile(recentFiles[0]);
+    }
+
+    async function saveProof() {
+        if (!appState.proof) return;
+        try {
+            const path = await saveDialog({
+                filters: [{ name: "Proof files", extensions: ["proof"] }],
+            });
+            if (path) await appState.client.saveProof(appState.proof, path);
+        } catch (err: any) {
+            errorState = err.toString();
+        }
+    }
 
     // ── Main-pane flex sizes (tree | sequent | goals) ────────────────────────
     let treeFlex     = $state(2);
@@ -116,16 +176,10 @@
     /**
      * Remove a column by index and give its flex to the nearest neighbour so
      * the remaining columns always fill the sequent area.
-     *
-     * CSS note: when the sum of flex-grow values in a container is < 1 each item
-     * only grows by flex-grow × free-space (not the full ratio), so a lone column
-     * with flex: 0.5 would only fill half the container.  Redistributing here
-     * keeps the sum ≥ 1 at all times.
      */
     function removeColumn(idx: number) {
         if (sequentColumns.length <= 1) return;
         const [removed] = sequentColumns.splice(idx, 1);
-        // Expand the nearest remaining neighbour to fill the freed space.
         const neighbour = sequentColumns[Math.min(idx, sequentColumns.length - 1)];
         if (neighbour) neighbour.flex += removed.flex;
     }
@@ -136,7 +190,6 @@
         const col = sequentColumns[colIdx];
 
         if (col.tabs.length === 1) {
-            // Last tab in this column — close the column instead (only if others exist).
             removeColumn(colIdx);
             return;
         }
@@ -146,7 +199,6 @@
 
         col.tabs.splice(tabIdx, 1);
 
-        // If we just removed the active tab, activate the nearest remaining one.
         if (col.activeTabId === tabId) {
             col.activeTabId = col.tabs[Math.min(tabIdx, col.tabs.length - 1)].id;
         }
@@ -173,7 +225,6 @@
     $effect(() => {
         const p = $preferences;
         const root = document.documentElement;
-        // Override the CSS vars declared in app.css with the saved preference values.
         root.style.setProperty("--pref-font-family", p.fonts.global.family);
         root.style.setProperty("--base-font-size", p.fonts.global.size + "px");
     });
@@ -187,7 +238,6 @@
     async function applyConnection(config: ConnectionConfig) {
         try {
             await appState.client.connect(config);
-            // Reset proof state: new server has no loaded proofs.
             appState.proof = null;
             appState.active_node = null;
         } catch (err: any) {
@@ -195,18 +245,12 @@
         }
     }
 
-    // Re-apply saved preferences on startup.
     let unlistenStatus: UnlistenFn | null = null;
 
     onMount(async () => {
         const p = $preferences;
-        // Always call applyConnection so Client stores the config.
-        // For TCP this establishes the connection immediately.
-        // For local this only stores the config; the server starts lazily
-        // when the first proof file is loaded (via Client.load → ensureServerStarted).
         applyConnection(p.connection);
 
-        // Listen for server disconnect events emitted by the Rust backend.
         unlistenStatus = await listen<{ connected: boolean; reason?: string }>(
             "prover:status",
             (event) => {
@@ -225,7 +269,10 @@
 <div class="app">
     <Header
         {appState}
-        onError={(err: string) => (errorState = err)}
+        {recentFiles}
+        onOpenFile={openKeyFile}
+        onSave={saveProof}
+        onReopenLast={reopenLast}
         onOpenPreferences={() => (showPreferencesDialog = true)}
     />
 
@@ -244,6 +291,51 @@
 
     <div class="toolbar">
         <AutoProofButton {appState} onError={(err) => (errorState = err)} />
+
+        <div class="toolbar-sep"></div>
+
+        <!-- Open file -->
+        <button
+            class="tb-btn"
+            onclick={openFilePicker}
+            title="Open file… ({kbd('mod+O')})"
+        >
+            <svg class="tb-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
+                <path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h3.086a1.5 1.5 0 0 1 1.06.44l.915.914A1.5 1.5 0 0 0 9.62 4.8H12.5A1.5 1.5 0 0 1 14 6.3v5.2a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5v-7z"/>
+            </svg>
+            Open
+        </button>
+
+        <!-- Reopen last file -->
+        <button
+            class="tb-btn"
+            onclick={reopenLast}
+            disabled={recentFiles.length === 0}
+            title={recentFiles.length > 0 ? `Reopen: ${recentFiles[0]} (${kbd('mod+shift+O')})` : "No recent files"}
+        >
+            <svg class="tb-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M2.5 8a5.5 5.5 0 1 1 1.03 3.18"/>
+                <path stroke-linecap="round" stroke-linejoin="round" d="M2.5 4.5V8H6"/>
+            </svg>
+            Reopen
+        </button>
+
+        <!-- Save -->
+        {#if appState.capabilities.hasSave}
+            <button
+                class="tb-btn"
+                onclick={saveProof}
+                disabled={!appState.proof}
+                title="Save proof… ({kbd('mod+S')})"
+            >
+                <svg class="tb-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
+                    <rect x="2" y="2" width="12" height="12" rx="1.5"/>
+                    <rect x="5" y="2" width="6" height="4" rx="0.5" fill="currentColor" stroke="none"/>
+                    <rect x="4" y="9" width="8" height="5" rx="0.5"/>
+                </svg>
+                Save
+            </button>
+        {/if}
     </div>
 
     <div class="workspace" bind:this={workspaceEl}>
@@ -316,10 +408,52 @@
     .toolbar {
         display: flex;
         align-items: center;
-        gap: 8px;
-        padding: 6px 12px;
+        gap: 4px;
+        padding: 5px 10px;
         background: var(--c-panel);
         border-bottom: 1px solid var(--c-border);
+        flex-shrink: 0;
+    }
+
+    .toolbar-sep {
+        width: 1px;
+        height: 20px;
+        background: var(--c-border);
+        margin: 0 4px;
+        flex-shrink: 0;
+    }
+
+    /* ── Toolbar icon buttons ── */
+    .tb-btn {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        padding: 4px 9px;
+        background: transparent;
+        border: 1px solid transparent;
+        border-radius: 5px;
+        color: var(--c-text);
+        font-size: 12.5px;
+        cursor: pointer;
+        opacity: 0.75;
+        transition: opacity 100ms, background 100ms, border-color 100ms;
+        white-space: nowrap;
+    }
+
+    .tb-btn:hover:not(:disabled) {
+        opacity: 1;
+        background: var(--c-hover-bg);
+        border-color: var(--c-border);
+    }
+
+    .tb-btn:disabled {
+        opacity: 0.3;
+        cursor: not-allowed;
+    }
+
+    .tb-icon {
+        width: 14px;
+        height: 14px;
         flex-shrink: 0;
     }
 
