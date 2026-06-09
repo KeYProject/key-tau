@@ -464,13 +464,11 @@
         {#if tacletPaneOpen}
             <div class="taclet-content">
                 {#if hoveredNode}
-                    {#key hoveredNode.id.nodeId}
-                        <NodeInfo
-                            {appState}
-                            nodeId={hoveredNode.id}
-                            nodeName={hoveredNode.name}
-                        />
-                    {/key}
+                    <NodeInfo
+                        {appState}
+                        nodeId={hoveredNode.id}
+                        nodeName={hoveredNode.name}
+                    />
                 {:else}
                     <div class="taclet-empty">Hover a node to see its info</div>
                 {/if}
