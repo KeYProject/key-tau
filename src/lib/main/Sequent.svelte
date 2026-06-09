@@ -181,7 +181,7 @@
         border: none;
         color: var(--c-text);
         cursor: pointer;
-        font-size: 16px;
+        font-size: 1.14em;
         opacity: 0.45;
         padding: 2px 6px;
         border-radius: 4px;
@@ -212,7 +212,7 @@
         background: var(--c-bg);
         border: 1px solid var(--c-border);
         border-radius: 4px;
-        font-size: 12px;
+        font-size: 0.86em;
         color: var(--c-text);
     }
 
@@ -222,7 +222,7 @@
     }
 
     .match-count {
-        font-size: 11px;
+        font-size: 0.79em;
         opacity: 0.5;
         white-space: nowrap;
         min-width: 60px;
@@ -234,7 +234,7 @@
         border: 1px solid var(--c-border);
         color: var(--c-text);
         cursor: pointer;
-        font-size: 14px;
+        font-size: 1em;
         line-height: 1;
         padding: 2px 7px;
         border-radius: 4px;
@@ -254,7 +254,7 @@
         border: none;
         color: var(--c-text);
         cursor: pointer;
-        font-size: 12px;
+        font-size: 0.86em;
         opacity: 0.5;
         padding: 2px 5px;
         border-radius: 4px;

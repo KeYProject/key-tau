@@ -17,5 +17,9 @@
         overflow: hidden;
         display: flex;
         flex-direction: column;
+        /* Per-pane font settings flow in from the pane wrapper in +page.svelte via
+           CSS custom properties.  The fallback chain: pane pref → base pref → inherit. */
+        font-family: var(--pane-font-family, inherit);
+        font-size: calc(var(--pane-font-size, var(--base-font-size, 14px)) * var(--font-scale, 1));
     }
 </style>

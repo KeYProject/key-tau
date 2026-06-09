@@ -1,6 +1,19 @@
 import { invoke } from "@tauri-apps/api/core";
 
+export type ConnectionConfig =
+    | { type: "local" }
+    | { type: "tcp"; host: string; port: number };
+
 export class Client {
+    /**
+     * Switch the active server connection.
+     * - `{ type: "local" }` — spawns api.jar locally via stdin/stdout.
+     * - `{ type: "tcp", host, port }` — connects to an already-running server.
+     */
+    public async connect(config: ConnectionConfig): Promise<void> {
+        return await invoke("connect", { config });
+    }
+
     async send(method: string, payload: any): Promise<any> {
         let resp: any = await invoke("send_msg", {
             method: method,

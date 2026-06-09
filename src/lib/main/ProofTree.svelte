@@ -412,7 +412,7 @@
 
     .tree-header h3 {
         margin: 0;
-        font-size: 13px;
+        font-size: 1em;
         font-weight: 600;
         text-transform: uppercase;
         letter-spacing: 0.4px;
@@ -420,7 +420,7 @@
     }
 
     .node-count {
-        font-size: 11px;
+        font-size: 0.85em;
         opacity: 0.35;
     }
 
@@ -436,7 +436,7 @@
         background: var(--c-hover-bg);
         border: 1px solid var(--c-border);
         border-radius: 6px;
-        font-size: 12px;
+        font-size: 0.92em;
         color: var(--c-text);
         box-sizing: border-box;
     }
@@ -460,7 +460,7 @@
         border: none;
         color: var(--c-text);
         cursor: pointer;
-        font-size: 12px;
+        font-size: 0.92em;
         opacity: 0.45;
         padding: 2px 4px;
     }
@@ -473,7 +473,7 @@
         padding: 20px;
         text-align: center;
         opacity: 0.45;
-        font-size: 13px;
+        font-size: 1em;
     }
 
     .scroll-viewport {
@@ -514,7 +514,7 @@
         background: transparent;
         border: none;
         color: var(--c-text);
-        font-size: 11px;
+        font-size: 0.85em;
         cursor: pointer;
         opacity: 0.5;
         padding: 0;
@@ -536,7 +536,7 @@
         background: transparent;
         border: none;
         color: var(--c-text);
-        font-size: 12px;
+        font-size: 0.92em;
         text-align: left;
         cursor: pointer;
         border-radius: 4px;
@@ -595,7 +595,7 @@
 
     .node-id {
         opacity: 0.35;
-        font-size: 10px;
+        font-size: 0.77em;
         margin-right: 4px;
         font-variant-numeric: tabular-nums;
     }
@@ -604,14 +604,14 @@
         display: flex;
         align-items: center;
         gap: 5px;
-        font-size: 11px;
+        font-size: 0.85em;
         opacity: 0.5;
         font-style: italic;
         padding: 0 4px;
     }
 
     .branch-icon {
-        font-size: 13px;
+        font-size: 1em;
         opacity: 0.7;
     }
 
@@ -635,7 +635,7 @@
         padding: 20px;
         text-align: center;
         opacity: 0.4;
-        font-size: 12px;
+        font-size: 0.92em;
     }
 
     .ctx-content {

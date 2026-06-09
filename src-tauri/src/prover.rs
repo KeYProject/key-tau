@@ -14,34 +14,65 @@ use tauri::State;
 use thiserror::Error;
 use tokio::sync::{mpsc, oneshot};
 
+// ── Connection config ──────────────────────────────────────────────────────
+
+/// How the frontend connects to the KeY server.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+pub enum ConnectionConfig {
+    /// Spawn a local Java process and communicate via stdin/stdout.
+    Local,
+    /// Connect to an already-running server over TCP.
+    Tcp { host: String, port: u16 },
+}
+
+// ── Public Tauri commands ──────────────────────────────────────────────────
+
+type Msg = (String, Value, oneshot::Sender<Value>);
+
 #[tauri::command]
 pub async fn send_msg(
     state: State<'_, crate::State>,
     method: String,
     params: Value,
 ) -> tauri::Result<Value> {
-    let tx = state.channel.clone();
+    let tx = state.channel.lock().unwrap().clone();
     let (resp_tx, resp_rx) = oneshot::channel();
-
     tx.send((method, params, resp_tx)).unwrap();
     let resp = resp_rx.await.unwrap();
     Ok(resp)
 }
 
-pub fn start_prover() -> mpsc::UnboundedSender<(String, Value, oneshot::Sender<Value>)> {
-    let (tx, rx) = mpsc::unbounded_channel::<(String, Value, oneshot::Sender<Value>)>();
+/// Replace the active prover connection. The old connection is dropped
+/// gracefully (its receive channel closes and the worker thread exits).
+#[tauri::command]
+pub async fn connect(
+    state: State<'_, crate::State>,
+    config: ConnectionConfig,
+) -> tauri::Result<()> {
+    log::info!("Switching connection: {:?}", config);
+    let new_tx = start_prover(config);
+    *state.channel.lock().unwrap() = new_tx;
+    Ok(())
+}
+
+// ── Prover startup ─────────────────────────────────────────────────────────
+
+pub fn start_prover(config: ConnectionConfig) -> mpsc::UnboundedSender<Msg> {
+    let (tx, rx) = mpsc::unbounded_channel::<Msg>();
 
     std::thread::spawn(move || {
-        let mut jar_path = std::env::current_dir().unwrap();
-        jar_path.push("api.jar");
-
         async_io::block_on(async move {
-            if let Err(err) = run_cmd(&jar_path, rx).await {
-                log::error!("failed to start prover: {}", err);
-                log::error!(
-                    "Please ensure java is available in $PATH and the api is placed at {}",
-                    jar_path.to_string_lossy()
-                );
+            let result = match config {
+                ConnectionConfig::Local => {
+                    let mut jar_path = std::env::current_dir().unwrap();
+                    jar_path.push("api.jar");
+                    run_local(&jar_path, rx).await
+                }
+                ConnectionConfig::Tcp { ref host, port } => run_tcp(host, port, rx).await,
+            };
+            if let Err(err) = result {
+                log::error!("Prover connection error: {}", err);
                 std::process::exit(1);
             }
         });
@@ -50,9 +81,11 @@ pub fn start_prover() -> mpsc::UnboundedSender<(String, Value, oneshot::Sender<V
     tx
 }
 
-async fn run_cmd(
+// ── Transport: local process ───────────────────────────────────────────────
+
+async fn run_local(
     jar_path: impl AsRef<OsStr>,
-    mut channel: mpsc::UnboundedReceiver<(String, Value, oneshot::Sender<Value>)>,
+    channel: mpsc::UnboundedReceiver<Msg>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let mut child = async_process::Command::new("java")
         .arg("-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=*:5005,quiet=y")
@@ -63,55 +96,83 @@ async fn run_cmd(
         .stdout(Stdio::piped())
         .spawn()?;
 
-    let stdin = child.stdin.take().expect("failed to open stdio");
+    let stdin = child.stdin.take().expect("failed to open stdin");
     let stdout = child.stdout.take().expect("failed to open stdout");
-    let mut writer = Writer::new(stdin);
-    let mut reader = Reader::new(stdout);
+    let writer = Writer::new(stdin);
+    let reader = Reader::new(stdout);
 
     let status_fut = child.status().fuse();
-    pin_mut!(status_fut);
+    let loop_fut = run_loop(reader, writer, channel).fuse();
+    pin_mut!(status_fut, loop_fut);
 
+    select! {
+        res = loop_fut => res,
+        res = status_fut => {
+            let status = res?;
+            if status.success() { Ok(()) } else { Err("server process exited with non-zero status".into()) }
+        }
+    }
+}
+
+// ── Transport: TCP ─────────────────────────────────────────────────────────
+
+async fn run_tcp(
+    host: &str,
+    port: u16,
+    channel: mpsc::UnboundedReceiver<Msg>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    use async_io::Async;
+    use std::net::{TcpStream as StdTcpStream, ToSocketAddrs};
+
+    let addr = (host, port)
+        .to_socket_addrs()?
+        .next()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::Other, "DNS resolution returned no addresses"))?;
+
+    log::info!("Connecting to TCP server at {}", addr);
+    // Async<std::net::TcpStream>::connect does the async non-blocking connect.
+    let stream = Async::<StdTcpStream>::connect(addr).await?;
+    log::info!("Connected to TCP server at {}", addr);
+
+    // Clone the underlying OS socket fd so reader and writer are independent handles.
+    let read_half = Async::new(stream.get_ref().try_clone()?)?;
+    let reader = Reader::new(read_half);
+    let writer = Writer::new(stream);
+
+    run_loop(reader, writer, channel).await
+}
+
+// ── Common message loop ────────────────────────────────────────────────────
+
+async fn run_loop<R, W>(
+    mut reader: Reader<R>,
+    mut writer: Writer<W>,
+    mut channel: mpsc::UnboundedReceiver<Msg>,
+) -> Result<(), Box<dyn std::error::Error>>
+where
+    R: AsyncRead + Unpin,
+    W: AsyncWrite + Unpin,
+{
     let mut next_id: u64 = 0;
-
-    // TODO: Timeouts
-    let mut inflight = HashMap::new();
+    let mut inflight: HashMap<u64, oneshot::Sender<Value>> = HashMap::new();
 
     loop {
         select! {
-            res = status_fut => {
-                let status = res?;
-                if !status.success() {
-                    return Err("process exited with non-zero status code".into());
-                } else {
-                    return Ok(());
-                }
-            }
             res = channel.recv().fuse() => {
                 let Some((method, params, resp_tx)) = res else {
                     return Ok(());
                 };
-
                 let id = next_id;
                 next_id += 1;
-
                 writer.send(&method, params, id).await?;
-
                 inflight.insert(id, resp_tx);
             }
             msg = reader.recv().fuse() => {
-                
-                let msg = msg.unwrap();
-
+                let msg = msg?;
                 match msg {
                     Message::Response { id, msg } => {
-                        let Some(id) = id else {
-                            continue;
-                        };
-
-                        let Some(resp_tx) = inflight.remove(&id) else {
-                            continue;
-                        };
-
+                        let Some(id) = id else { continue; };
+                        let Some(resp_tx) = inflight.remove(&id) else { continue; };
                         resp_tx.send(msg).ok();
                     }
                 }
@@ -119,6 +180,8 @@ async fn run_cmd(
         }
     }
 }
+
+// ── Wire protocol ──────────────────────────────────────────────────────────
 
 #[derive(Debug)]
 struct Writer<W> {
@@ -143,11 +206,9 @@ impl<W> Writer<W> {
         };
 
         let buf = serde_json::to_string(&req).unwrap();
-
         log::debug!("sending {:?}", serde_json::from_str::<Value>(&buf).unwrap());
 
         let framed = format!("Content-Length: {}\r\n\r\n{}", buf.len(), buf);
-
         self.writer.write_all(framed.as_bytes()).await?;
         Ok(())
     }
@@ -162,11 +223,7 @@ struct Reader<R> {
 
 impl<R> Reader<R> {
     pub fn new(reader: R) -> Self {
-        Self {
-            reader,
-            buf: vec![0; 256],
-            bytes_init: 0,
-        }
+        Self { reader, buf: vec![0; 256], bytes_init: 0 }
     }
 
     pub async fn recv(&mut self) -> Result<Message, ReadError>
@@ -178,13 +235,10 @@ impl<R> Reader<R> {
                 Ok((msg, bytes_consumed)) => {
                     let resp =
                         serde_json::from_slice::<Message>(msg).map_err(ReadError::InvalidJson)?;
-
                     log::debug!("received {:?}", resp);
-
                     debug_assert!(self.bytes_init >= bytes_consumed);
                     self.buf.copy_within(bytes_consumed.., 0);
                     self.bytes_init -= bytes_consumed;
-
                     return Ok(resp);
                 }
                 Err(ParseError::NeedMoreData) => {}
@@ -193,7 +247,6 @@ impl<R> Reader<R> {
 
             if self.buf.len() - self.bytes_init < 256 {
                 self.buf.resize(self.buf.len() * 2, 0);
-                debug_assert!(self.buf.len() - self.bytes_init >= 256);
             }
 
             let bytes_read = match self.reader.read(&mut self.buf[self.bytes_init..]).await {
@@ -210,7 +263,6 @@ impl<R> Reader<R> {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(untagged)]
 pub enum Message {
-    /// Response to a previous [`Request`].
     Response {
         id: Option<u64>,
         #[serde(flatten)]
@@ -249,12 +301,8 @@ enum ParseError {
 }
 
 fn parse_message(data: &[u8]) -> Result<(&[u8], usize), ParseError> {
-    let mut parser = Parser {
-        data,
-        bytes_read: 0,
-    };
+    let mut parser = Parser { data, bytes_read: 0 };
 
-    // We cannot parse the header until complete.
     if memchr::memmem::find(parser.data, b"\r\n\r\n").is_none() {
         return Err(ParseError::NeedMoreData);
     }
@@ -268,7 +316,6 @@ fn parse_message(data: &[u8]) -> Result<(&[u8], usize), ParseError> {
     }
 
     let payload = parser.advance(payload_len);
-
     Ok((payload, parser.bytes_read))
 }
 
@@ -287,14 +334,10 @@ impl<'a> Parser<'a> {
     }
 
     fn consume_lit(&mut self, lit: &[u8]) -> Result<(), ParseError> {
-        let rem = self
-            .data
-            .strip_prefix(lit)
-            .ok_or(ParseError::UnexpectedToken {
-                expected: BString::new(lit.to_vec()),
-                found: BString::new(self.data.to_vec()),
-            })?;
-
+        let rem = self.data.strip_prefix(lit).ok_or(ParseError::UnexpectedToken {
+            expected: BString::new(lit.to_vec()),
+            found: BString::new(self.data.to_vec()),
+        })?;
         self.data = rem;
         self.bytes_read += lit.len();
         Ok(())
@@ -309,8 +352,8 @@ impl<'a> Parser<'a> {
             .iter()
             .position(|b| !matches!(b, b'0'..=b'9'))
             .unwrap_or(self.data.len());
-        let num_str = std::str::from_utf8(&self.data[..end]).map_err(ParseError::InvalidString)?;
-
+        let num_str =
+            std::str::from_utf8(&self.data[..end]).map_err(ParseError::InvalidString)?;
         let num = num_str.parse::<T>().map_err(ParseError::InvalidInt)?;
         self.data = &self.data[end..];
         self.bytes_read += end;

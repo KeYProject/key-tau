@@ -11,9 +11,10 @@
     type Props = {
         appState: AppState;
         onError: (err: string) => void;
+        onOpenPreferences: () => void;
     };
 
-    let { appState, onError }: Props = $props();
+    let { appState, onError, onOpenPreferences }: Props = $props();
 
     let fileMenuOpen = $state(false);
     let viewMenuOpen = $state(false);
@@ -116,6 +117,16 @@
                             >
                                 <span class="menu-label">Save…</span>
                                 <span class="menu-shortcut">⌘S</span>
+                            </button>
+                        </li>
+                        <li class="separator"></li>
+                        <li>
+                            <button
+                                class="dropdown-btn"
+                                onclick={() => { closeMenus(); onOpenPreferences(); }}
+                            >
+                                <span class="menu-label">Preferences…</span>
+                                <span class="menu-shortcut">⌘,</span>
                             </button>
                         </li>
                     </ul>

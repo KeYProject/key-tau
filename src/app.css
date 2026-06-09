@@ -3,6 +3,8 @@
 
   --font-scale: 1;
   --base-font-size: 14px;
+  /* Overridden at runtime by the preferences store */
+  --pref-font-family: system-ui, -apple-system, sans-serif;
 
   --c-bg: #141414;
   --c-panel: #252525;
@@ -61,7 +63,7 @@ body {
   margin: 0;
   background: var(--c-bg);
   color: var(--c-text);
-  font-family: system-ui, -apple-system, sans-serif;
+  font-family: var(--pref-font-family, system-ui, -apple-system, sans-serif);
   font-size: calc(var(--base-font-size) * var(--font-scale));
   line-height: 1.5;
 }
