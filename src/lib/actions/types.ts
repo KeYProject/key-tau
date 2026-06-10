@@ -10,6 +10,7 @@ export type ActionContext = {
     appState: AppState;
     files: FileOps;
     openPreferences(): void;
+    openAbout(): void;
     reportError(msg: string): void;
     quit(): void;
 };

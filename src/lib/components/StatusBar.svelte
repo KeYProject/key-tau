@@ -10,7 +10,9 @@
     let { appState, onReconnect }: Props = $props();
 
     // ── Zoom ─────────────────────────────────────────────────────────────────
-    const FONT_KEY = "keyui.fontScale";
+    const FONT_KEY = "key-tau.fontScale";
+    // Pre-rename key (the app was called keyui); read as fallback.
+    const OLD_FONT_KEY = "keyui.fontScale";
     let fontScale = $state(1);
     const zoomPercent = $derived(Math.round(fontScale * 100));
 
@@ -25,7 +27,7 @@
     }
 
     onMount(() => {
-        const raw = localStorage.getItem(FONT_KEY);
+        const raw = localStorage.getItem(FONT_KEY) ?? localStorage.getItem(OLD_FONT_KEY);
         const n = raw ? Number(raw) : 1;
         fontScale = Number.isFinite(n) ? n : 1;
         applyFontScale(fontScale);

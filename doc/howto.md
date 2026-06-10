@@ -1,4 +1,4 @@
-# KeyUI — Extension HOWTO
+# KeY-τ — Extension HOWTO
 
 Recipes for the common extension tasks. The architectural background is in
 [design.md](design.md).

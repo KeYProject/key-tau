@@ -97,7 +97,7 @@
         return output;
     }
 
-    const spans = expandTerms(sequent.sequent, sequent.terms, 0, 0);
+    const spans = $derived(expandTerms(sequent.sequent, sequent.terms, 0, 0));
     let hoveredElement = $state<number | null>(null);
 
     function isMarked(index: number) {

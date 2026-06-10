@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "keyui",
+  "productName": "KeY-tau",
   "version": "0.1.0",
-  "identifier": "keyui",
+  "identifier": "org.key-project.key-tau",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",
@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "keyui",
+        "title": "KeY-\u03c4",
         "width": 800,
         "height": 600
       }

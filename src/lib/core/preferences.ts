@@ -67,11 +67,13 @@ export const DEFAULT_PREFS: Preferences = {
 
 // ── Store ────────────────────────────────────────────────────────────────────
 
-const PREF_KEY = "keyui.preferences";
+const PREF_KEY = "key-tau.preferences";
+// Pre-rename key (the app was called keyui); read as fallback.
+const OLD_PREF_KEY = "keyui.preferences";
 
 function loadPrefs(): Preferences {
     try {
-        const raw = localStorage.getItem(PREF_KEY);
+        const raw = localStorage.getItem(PREF_KEY) ?? localStorage.getItem(OLD_PREF_KEY);
         if (raw) {
             const saved = JSON.parse(raw) as Partial<Preferences>;
             // Shallow-merge each layer so new keys from future versions get defaults.

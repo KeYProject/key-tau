@@ -7,8 +7,10 @@
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import type { AppState } from "./AppState.svelte.ts";
 
-const RECENT_KEY = "keyui.recentFiles";
-const MAX_RECENT = 10;
+const RECENT_KEY = "key-tau.recentFiles";
+// Pre-rename key (the app was called keyui); read as fallback.
+const OLD_RECENT_KEY = "keyui.recentFiles";
+const MAX_RECENT = 5;
 
 const FILE_FILTERS = [
     { name: "Key files", extensions: ["key", "proof", "sol"] },
@@ -17,7 +19,7 @@ const FILE_FILTERS = [
 
 function loadRecent(): string[] {
     try {
-        return JSON.parse(localStorage.getItem(RECENT_KEY) ?? "[]");
+        return JSON.parse(localStorage.getItem(RECENT_KEY) ?? localStorage.getItem(OLD_RECENT_KEY) ?? "[]");
     } catch {
         return [];
     }

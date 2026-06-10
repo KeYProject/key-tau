@@ -3,12 +3,11 @@
     import type { ActionContext } from "$lib/actions/types";
 
     let { ctx }: { ctx: ActionContext } = $props();
-    const appState = ctx.appState;
 
     let running = $state(false);
 
     async function autoProof() {
-        if (!appState.proof || running) return;
+        if (!ctx.appState.proof || running) return;
         running = true;
 
         const options: StrategyOptions = {
@@ -19,8 +18,8 @@
         };
 
         try {
-            await appState.client.proofAuto(appState.proof, options);
-            appState.proofTreeChanged.notify();
+            await ctx.appState.client.proofAuto(ctx.appState.proof, options);
+            ctx.appState.proofTreeChanged.notify();
         } catch (err: any) {
             ctx.reportError(err.toString());
         } finally {
@@ -29,7 +28,7 @@
     }
 </script>
 
-<button class="run-btn" onclick={autoProof} disabled={!appState.proof || running}>
+<button class="run-btn" onclick={autoProof} disabled={!ctx.appState.proof || running}>
     {#if running}
         <span class="spinner">⟳</span> Running…
     {:else}

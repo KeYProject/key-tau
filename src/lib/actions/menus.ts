@@ -8,4 +8,5 @@ export type MenuDef = { id: string; label: string };
 export const MENUS: MenuDef[] = [
     { id: "file", label: "File" },
     { id: "view", label: "View" },
+    { id: "help", label: "Help" },
 ];

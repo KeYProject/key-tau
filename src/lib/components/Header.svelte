@@ -27,6 +27,7 @@
 
 <header class="header">
     <nav class="menu-bar">
+        <span class="brand">KeY-τ</span>
         {#each MENUS as menu (menu.id)}
             {@const actions = menuActions(menu.id)}
             <div class="menu-item">
@@ -111,6 +112,18 @@
         display: flex;
         align-items: stretch;
         height: 100%;
+    }
+
+    .brand {
+        display: flex;
+        align-items: center;
+        padding: 0 12px 0 14px;
+        font-size: 13px;
+        font-weight: 650;
+        letter-spacing: 0.3px;
+        user-select: none;
+        border-right: 1px solid var(--c-border);
+        margin-right: 4px;
     }
 
     .menu-item {

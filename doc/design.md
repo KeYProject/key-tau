@@ -1,6 +1,6 @@
-# KeyUI — Design & Architecture
+# KeY-τ — Design & Architecture
 
-KeyUI is a Tauri 2 desktop application with a Svelte 5 (runes) frontend.
+KeY-τ (formerly KeyUI) is a Tauri 2 desktop application with a Svelte 5 (runes) frontend.
 It talks to a KeY prover server (a Java process) over JSON-RPC.
 
 This document describes the architecture and the extension mechanisms.
@@ -11,7 +11,7 @@ Step-by-step guides for common extension tasks are in [howto.md](howto.md).
 ## 1. High-level structure
 
 ```
-keyui/
+key-tau/
 ├── src/                  Svelte frontend
 │   ├── routes/
 │   │   └── +page.svelte  Root: builds AppState + ActionContext, renders

@@ -1,8 +1,8 @@
-# Key UI
+# KeY-tau
 
 ## Building
 
-### Step 1: Build the KeyUI
+### Step 1: Build the KeY-tau
 
 1. Clone this git repository.
 1. Follow https://tauri.app/start/prerequisites/ to install build dependencies.
@@ -42,3 +42,5 @@ You need a backend language server (see previous build instructions) to run the 
 The `api.jar` will be loaded from the working directory.
 If you always start the `keyui` executable from current directory or via a GUI,
 place the `api.jar` in the same directory as the executable `keyui[.exe]` binary.
+
+The project was originally 

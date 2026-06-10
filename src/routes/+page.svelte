@@ -8,6 +8,7 @@
     import Panel from "$lib/components/Panel.svelte";
     import Modal from "$lib/components/Modal.svelte";
     import PreferencesDialog from "$lib/components/PreferencesDialog.svelte";
+    import AboutDialog from "$lib/components/AboutDialog.svelte";
     import ResizeHandle from "$lib/components/ResizeHandle.svelte";
     import Toolbar from "$lib/components/Toolbar.svelte";
     import { PANES } from "$lib/panes/registry";
@@ -39,6 +40,7 @@
 
     let errorState: string | null = $state(null);
     let showPreferencesDialog = $state(false);
+    let showAboutDialog = $state(false);
 
     const reportError = (msg: string) => (errorState = msg);
     const files = new FileOps(appState, reportError);
@@ -50,6 +52,7 @@
         files,
         reportError,
         openPreferences: () => (showPreferencesDialog = true),
+        openAbout: () => (showAboutDialog = true),
         quit: () => getCurrentWindow().close(),
     };
 
@@ -137,6 +140,8 @@
         onApply={(config) => connection.apply(config)}
         onClose={() => (showPreferencesDialog = false)}
     />
+
+    <AboutDialog open={showAboutDialog} onClose={() => (showAboutDialog = false)} />
 
     <Toolbar {ctx} />
 
