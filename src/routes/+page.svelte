@@ -3,7 +3,7 @@
     import type { UnlistenFn } from "@tauri-apps/api/event";
     import Header from "$lib/components/Header.svelte";
     import StatusBar from "$lib/components/StatusBar.svelte";
-    import { getCurrentWindow } from "@tauri-apps/api/window";
+    import { invoke } from "@tauri-apps/api/core";
     import { Client } from "$lib/core/api";
     import Panel from "$lib/components/Panel.svelte";
     import Modal from "$lib/components/Modal.svelte";
@@ -53,7 +53,7 @@
         reportError,
         openPreferences: () => (showPreferencesDialog = true),
         openAbout: () => (showAboutDialog = true),
-        quit: () => getCurrentWindow().close(),
+        quit: () => invoke("quit"),
     };
 
     /** Dispatch keyboard shortcuts declared by actions. */

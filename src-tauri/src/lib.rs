@@ -12,13 +12,20 @@ pub struct State {
     pub prover: Mutex<ProverState>,
 }
 
+/// Quit the application. Dropping the managed State kills a spawned server
+/// process via KillOnDrop.
+#[tauri::command]
+fn quit(app: tauri::AppHandle) {
+    app.exit(0);
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_devtools::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
-        .invoke_handler(tauri::generate_handler![prover::send_msg, prover::connect, prover::probe_tcp])
+        .invoke_handler(tauri::generate_handler![prover::send_msg, prover::connect, prover::probe_tcp, quit])
         .setup(|app| {
             // Start disconnected — the frontend calls `connect` explicitly:
             //   • TCP  : on startup via onMount in +page.svelte
