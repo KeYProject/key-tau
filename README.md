@@ -14,23 +14,8 @@
 A language backend connects to the KeyUI at runtime using an `api.jar` file and performs the proof operations.
 There currently exist two language backends for Java and Rust.
 
-#### Java
+The backends for Java are currenlty in an PR state, for Rust and Solidity please approach the respective maintainer whether they are already on the main branch or in the PR stage.
 
-1. Install the Java JDK and gradle.
-1. Clone the key repo with the `api-branchoff` branch: `git clone https://github.com/MrGunflame/key && cd key && git checkout api-branchoff`.
-1. Build the `api.jar`: `./gradlew shadowJar`.
-1. The final `api.jar` is located at `keyext.api/build/libs/keyext.api-*.jar`.
-
-
-#### Rust
-
-1. Install the Java JDK and gradle.
-1. Install a Rust toolchain using rustup.
-1. Clone the key repo with the `api-branchoff` branch: `git clone https://github.com/MrGunflame/key && cd key && git checkout api-branchoff-plus-rusty-key`.
-1. Fetch submodules: `git submodule update --init --recursive`.
-1. Install the `cargo-key` extension: `cd rust-wrapper && cargo install --path crates/cargo-key && cd ..`.
-1. Build the `api.jar`: `./gradlew shadowJar`.
-1. The final `api.jar` is located at `keyext.api/build/libs/keyext.api-*.jar`.
 
 ## Running
 
