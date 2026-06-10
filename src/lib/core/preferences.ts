@@ -120,6 +120,7 @@ function migrateConnection(c: any): ConnectionConfig {
     if (c.type === "local-stdin") return { type: "local-stdin" };
     if (c.type === "local-tcp")   return { type: "local-tcp", port: c.port ?? 6789 };
     if (c.type === "tcp")         return { type: "tcp", host: c.host ?? "localhost", port: c.port ?? 6789 };
+    if (c.type === "websocket")   return { type: "websocket", url: c.url ?? "ws://localhost:6790" };
     return DEFAULT_PREFS.connection;
 }
 

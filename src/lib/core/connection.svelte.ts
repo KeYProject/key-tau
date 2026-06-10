@@ -10,6 +10,7 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type { ConnectionConfig } from "./api";
 import type { AppState } from "./AppState.svelte.ts";
 import { preferences } from "./preferences";
+import { isTauri } from "./platform";
 
 /** Modal choice shown when a server is already listening on the local port. */
 export type ConfirmChoice = {
@@ -44,6 +45,13 @@ export class ConnectionManager {
     async apply(config: ConnectionConfig, { silent = false } = {}) {
         const s = this.appState;
         try {
+            // In the browser every config maps to a WebSocket connection;
+            // there are no JARs to spawn and no ports to probe.
+            if (!isTauri || config.type === "websocket") {
+                await this.connect(config, null);
+                return;
+            }
+
             const isLocal = config.type !== "tcp";
             const jarPath = isLocal ? this.currentJarPath() : null;
 
@@ -123,6 +131,10 @@ export class ConnectionManager {
      */
     async start(): Promise<UnlistenFn> {
         this.apply(get(preferences).connection, { silent: true });
+        if (!isTauri) {
+            // No Rust side: the WebSocket transport reports disconnects itself.
+            return () => {};
+        }
         return await listen<{ connected: boolean; reason?: string }>(
             "prover:status",
             (event) => {

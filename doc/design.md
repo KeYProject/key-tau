@@ -42,6 +42,8 @@ key-tau/
 | `sequentLayout.svelte.ts` | `SequentLayout` (singleton `sequents`): tab/column state of the sequent area |
 | `theme.svelte.ts` | Dark/light theme state (singleton `theme`) |
 | `shortcuts.ts` | `kbd()` platform-aware display, `matchesShortcut()` key-event matching |
+| `platform.ts` | `isTauri` — desktop shell vs. plain browser |
+| `wsTransport.ts` | `WebSocketTransport` — JSON-RPC over WebSocket for the browser build (and the `websocket` config on desktop) |
 | `reactive.svelte.ts` | `ReactiveSignal` — broadcast counter for cross-component invalidation |
 | `clipboard.ts` | `copyText()` with webview fallback |
 
@@ -94,6 +96,7 @@ exist, and in which order): `actions/menus.ts`.
 | `local-stdin` | Rust spawns `java -jar api.jar --std`, stdio transport |
 | `local-tcp { port }` | Rust spawns `--server PORT`, connects via TCP (with retry); survives UI restarts |
 | `tcp { host, port }` | connect to an externally started server |
+| `websocket { url }` | connect to a server started with `--websocket`; the only mode in the browser build (no Rust side there — `core/wsTransport.ts` speaks JSON-RPC directly, one message per frame) |
 
 The JAR path is configured **per backend** in Preferences → Backend
 (`preferences.jarPaths[flavor]`). Connection logic:

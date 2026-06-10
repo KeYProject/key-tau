@@ -4,6 +4,8 @@ import {
     type BackendCapabilities,
     getBackend,
 } from "$lib/backends/registry";
+import { isTauri } from "./platform";
+import { WebSocketTransport } from "./wsTransport";
 
 export type ConnectionConfig =
     /** Spawn the JAR and talk to it over stdin/stdout (`--std` flag). */
@@ -11,7 +13,26 @@ export type ConnectionConfig =
     /** Spawn the JAR with `--server PORT`, then connect to it via TCP. */
     | { type: "local-tcp"; port: number }
     /** Connect to an already-running server over TCP. */
-    | { type: "tcp"; host: string; port: number };
+    | { type: "tcp"; host: string; port: number }
+    /** Connect to a server started with `--websocket` (works in the browser). */
+    | { type: "websocket"; url: string };
+
+/**
+ * WebSocket URL for a config. In the browser every config maps to a
+ * WebSocket connection (there is no Rust side to spawn JARs or open TCP).
+ */
+function wsUrlFor(config: ConnectionConfig): string {
+    switch (config.type) {
+        case "websocket":
+            return config.url;
+        case "tcp":
+            return `ws://${config.host}:${config.port}`;
+        case "local-tcp":
+            return `ws://localhost:${config.port}`;
+        case "local-stdin":
+            return "ws://localhost:6789";
+    }
+}
 
 /** Observable connection state of the backend server. */
 export type ServerStatus = "disconnected" | "connecting" | "connected";
@@ -31,11 +52,19 @@ export class Client {
      */
     private _serverStarted = false;
 
+    /** Active WebSocket transport (browser, or `websocket` config in Tauri). */
+    private _ws: WebSocketTransport | null = null;
+
     /**
      * Optional callback invoked whenever the connection status changes.
      * Wire this to update AppState.serverStatus from +page.svelte.
      */
     public onStatusChange: ((status: ServerStatus) => void) | null = null;
+
+    /** True when this config is served by the WebSocket transport. */
+    private get usesWebSocket(): boolean {
+        return !isTauri || this._config.type === "websocket";
+    }
 
     private _setStatus(s: ServerStatus) {
         this.onStatusChange?.(s);
@@ -68,7 +97,7 @@ export class Client {
         this._config = config;
         this._jarPath = jarPath ?? null;
         this._serverStarted = false;
-        if (config.type === "tcp" || jarPath) {
+        if (this.usesWebSocket || config.type === "tcp" || jarPath) {
             await this.ensureServerStarted();
         } else {
             // Local mode without a configured jar: stay disconnected.
@@ -82,33 +111,63 @@ export class Client {
      * For TCP this is a no-op (already connected in `connect()`).
      */
     private async ensureServerStarted(): Promise<void> {
-        if (!this._serverStarted) {
-            if (this._config.type !== "tcp" && !this._jarPath) {
-                const e = new ApiError("No server JAR configured. Select api.jar in Preferences → Backend.");
-                throw e;
-            }
-            this._setStatus("connecting");
-            try {
-                await invoke("connect", { config: this._config, jarPath: this._jarPath ?? null });
-                this._serverStarted = true;
-                this._setStatus("connected");
-            } catch (err) {
-                this._setStatus("disconnected");
-                throw err;
-            }
+        if (this._serverStarted) {
+            return;
+        }
+        if (this.usesWebSocket) {
+            await this.connectWebSocket();
+            return;
+        }
+        if (this._config.type !== "tcp" && !this._jarPath) {
+            throw new ApiError("No server JAR configured. Select api.jar in Preferences → Backend.");
+        }
+        this._setStatus("connecting");
+        try {
+            await invoke("connect", { config: this._config, jarPath: this._jarPath ?? null });
+            this._serverStarted = true;
+            this._setStatus("connected");
+        } catch (err) {
+            this._setStatus("disconnected");
+            throw err;
         }
     }
 
-    /** Quick TCP probe — returns true if something is accepting connections at host:port. */
+    private async connectWebSocket(): Promise<void> {
+        this._ws?.close();
+        const ws = new WebSocketTransport();
+        ws.onClose = () => {
+            if (this._ws === ws) {
+                this._serverStarted = false;
+                this._setStatus("disconnected");
+            }
+        };
+        this._setStatus("connecting");
+        try {
+            await ws.connect(wsUrlFor(this._config));
+            this._ws = ws;
+            this._serverStarted = true;
+            this._setStatus("connected");
+        } catch (err) {
+            this._setStatus("disconnected");
+            throw err;
+        }
+    }
+
+    /**
+     * Quick TCP probe — returns true if something is accepting connections at
+     * host:port. Browsers cannot open raw TCP sockets, so this is always
+     * false there (the caller then connects directly instead of probing).
+     */
     public async probeTcp(host: string, port: number): Promise<boolean> {
+        if (!isTauri) return false;
         return await invoke<boolean>("probe_tcp", { host, port });
     }
 
     async send(method: string, payload: any): Promise<any> {
-        const resp: any = await invoke("send_msg", {
-            method: method,
-            params: payload,
-        });
+        const resp: any = this.usesWebSocket
+            ? await (this._ws?.sendMsg(method, payload) ??
+                  Promise.resolve({ error: { code: -32000, message: "Server not connected" } }))
+            : await invoke("send_msg", { method: method, params: payload });
 
         if (resp.error) {
             const err = new ApiError();

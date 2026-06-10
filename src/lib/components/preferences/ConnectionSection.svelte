@@ -1,17 +1,28 @@
 <script lang="ts">
+    import { isTauri } from '$lib/core/platform';
+
     type Draft = {
-        mode: 'local-stdin' | 'local-tcp' | 'tcp';
+        mode: 'local-stdin' | 'local-tcp' | 'tcp' | 'websocket';
         host: string;
         tcpPort: number;
         localPort: number;
+        wsUrl: string;
     };
     let { draft }: { draft: Draft } = $props();
 </script>
 
 <h3 class="section-label">Server Connection</h3>
 
+{#if !isTauri}
+    <p class="hint">
+        Running in a browser: only WebSocket connections are available
+        (start the server with <code>--websocket</code>).
+    </p>
+{/if}
+
 <div class="options">
 
+    {#if isTauri}
     <!-- ── Local stdin ── -->
     <label class="option">
         <input type="radio" name="conn" value="local-stdin" bind:group={draft.mode} />
@@ -75,6 +86,31 @@
                             bind:value={draft.tcpPort} min="1" max="65535" placeholder="6789"
                         />
                     </div>
+                </div>
+            {/if}
+        </div>
+    </label>
+    {/if}
+
+    <!-- ── WebSocket ── -->
+    <label class="option">
+        <input type="radio" name="conn" value="websocket" bind:group={draft.mode} />
+        <div class="opt-body">
+            <span class="opt-name">WebSocket server</span>
+            <span class="opt-desc">
+                Connect to a server started with <code>--websocket</code>.
+                The only mode available from a browser.
+            </span>
+            {#if draft.mode === 'websocket'}
+                <!-- svelte-ignore a11y_click_events_have_key_events -->
+                <!-- svelte-ignore a11y_no_static_element_interactions -->
+                <div class="inline-field" onclick={(e) => e.preventDefault()}>
+                    <label for="p-ws-url">URL</label>
+                    <input
+                        id="p-ws-url" type="text" class="input"
+                        bind:value={draft.wsUrl} placeholder="ws://localhost:6790"
+                        spellcheck="false"
+                    />
                 </div>
             {/if}
         </div>

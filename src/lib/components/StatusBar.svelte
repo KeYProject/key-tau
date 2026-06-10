@@ -2,6 +2,7 @@
     import { onMount } from "svelte";
     import type { AppState } from "$lib/core/AppState.svelte.ts";
     import type { ConnectionConfig } from "$lib/core/api";
+    import { isTauri } from "$lib/core/platform";
 
     type Props = {
         appState: AppState;
@@ -50,6 +51,9 @@
     $effect(() => {
         if (appState.serverStatus !== "disconnected") return;
         const cfg = appState.client.config;
+        // WebSocket configs (and everything in the browser) reconnect rather
+        // than spawn — no TCP probing available or needed.
+        if (!isTauri || cfg.type === "websocket") { serverReachable = true; return; }
         if (cfg.type === "local-stdin") { serverReachable = false; return; }
 
         const host = cfg.type === "tcp" ? cfg.host : "localhost";

@@ -1,6 +1,7 @@
 /** Application-level actions: preferences, quit, theme. */
 import type { ActionDef } from "../types";
 import { theme } from "$lib/core/theme.svelte";
+import { isTauri } from "$lib/core/platform";
 
 export const actions: ActionDef[] = [
     {
@@ -15,6 +16,7 @@ export const actions: ActionDef[] = [
         label: "Quit",
         shortcut: "mod+Q",
         menu: { menu: "file", group: 5, order: 10 },
+        visible: () => isTauri, // a browser tab is closed, not quit
         run: (ctx) => ctx.quit(),
     },
     {
