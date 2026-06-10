@@ -1,7 +1,7 @@
 <script lang="ts">
-    import Modal from "$lib/Modal.svelte";
-    import { preferences } from "$lib/preferences";
-    import type { ConnectionConfig } from "$lib/api";
+    import Modal from "$lib/components/Modal.svelte";
+    import { preferences } from "$lib/core/preferences";
+    import type { ConnectionConfig } from "$lib/core/api";
     import { PREF_SECTIONS } from "./preferences/registry";
 
     type Props = {

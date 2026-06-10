@@ -1,14 +1,9 @@
 <script lang="ts">
-    import { FONT_FAMILIES, type Preferences } from '$lib/preferences';
+    import { FONT_FAMILIES, type Preferences } from '$lib/core/preferences';
+    import { PANES } from '$lib/panes/registry';
 
     type Draft = { fonts: Preferences['fonts'] };
     let { draft }: { draft: Draft } = $props();
-
-    const PANES = [
-        { key: 'tree'    as const, label: 'Proof Tree' },
-        { key: 'sequent' as const, label: 'Sequent'    },
-        { key: 'goals'   as const, label: 'Goals'      },
-    ];
 </script>
 
 <h3 class="section-label">Global Font</h3>
@@ -36,8 +31,8 @@
 <p class="hint">Enable a pane to use a different font from the global setting.</p>
 
 <div class="pane-list">
-    {#each PANES as { key, label }}
-        {@const pf = draft.fonts[key]}
+    {#each PANES as { id, label }}
+        {@const pf = draft.fonts.panes[id]}
         <div class="pane-card" class:on={pf.useOverride}>
             <label class="check-row">
                 <input type="checkbox" bind:checked={pf.useOverride} />

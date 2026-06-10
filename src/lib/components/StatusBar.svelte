@@ -1,7 +1,7 @@
 <script lang="ts">
     import { onMount } from "svelte";
-    import type { AppState } from "$lib/AppState.svelte.ts";
-    import type { ConnectionConfig } from "$lib/api";
+    import type { AppState } from "$lib/core/AppState.svelte.ts";
+    import type { ConnectionConfig } from "$lib/core/api";
 
     type Props = {
         appState: AppState;
@@ -68,8 +68,8 @@
     const reconnectLabel = $derived(serverReachable ? "Reconnect" : "Start Server");
 
     function reconnect() {
-        // Pass the stored config; applyConnection in +page.svelte resolves jar path
-        // and handles the "already running?" probe for local-tcp mode.
+        // ConnectionManager.apply() resolves the jar path and handles the
+        // "already running?" probe for local-tcp mode.
         onReconnect(appState.client.config);
     }
 </script>

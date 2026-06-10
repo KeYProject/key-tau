@@ -1,7 +1,8 @@
 <script lang="ts">
-    import type { NodeDesc, NodeId } from "$lib/api";
+    import type { NodeDesc, NodeId } from "$lib/core/api";
+    import type { AppState } from "$lib/core/AppState.svelte.ts";
 
-    let { appState } = $props();
+    let { appState }: { appState: AppState } = $props();
 
     // Open goals as a flat list of NodeDesc entries.
     let openGoals = $state<NodeDesc[]>([]);
@@ -26,6 +27,8 @@
                     unicode: false, width: 10000, indentation: 0, pure: true, termLabels: false,
                 });
                 texts[g.nodeId.nodeId] = abbreviate(print.sequent);
+                // The print-out is only needed for its text; release it server-side.
+                appState.client.goalFreePrint(print.id).catch(() => {});
             } catch {
                 // leave fallback label
             }

@@ -1,13 +1,9 @@
 <script lang="ts">
-    import type { StrategyOptions } from "./api";
-    import type { AppState } from "./AppState.svelte.ts";
+    import type { StrategyOptions } from "$lib/core/api";
+    import type { ActionContext } from "$lib/actions/types";
 
-    type Props = {
-        appState: AppState;
-        onError: (err: string) => void;
-    };
-
-    let { appState, onError }: Props = $props();
+    let { ctx }: { ctx: ActionContext } = $props();
+    const appState = ctx.appState;
 
     let running = $state(false);
 
@@ -23,11 +19,10 @@
         };
 
         try {
-            const status = await appState.client.proofAuto(appState.proof, options);
-            console.debug(status);
+            await appState.client.proofAuto(appState.proof, options);
             appState.proofTreeChanged.notify();
         } catch (err: any) {
-            onError(err.toString());
+            ctx.reportError(err.toString());
         } finally {
             running = false;
         }

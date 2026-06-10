@@ -1,10 +1,12 @@
 <script lang="ts">
-    import TermTree from "$lib/components/TermTree.svelte";
-    import type { Client, NodeId, NodeStatus, NodeTextDesc, PrintOptions } from "../api";
-    import { kbd } from "$lib/shortcuts";
+    import type { AppState } from "$lib/core/AppState.svelte.ts";
+    import TermTree from "$lib/views/TermTree.svelte";
+    import type { Client, NodeId, NodeStatus, NodeTextDesc, PrintOptions } from "$lib/core/api";
+    import { kbd } from "$lib/core/shortcuts";
+    import { copyText } from "$lib/core/clipboard";
 
     type Props = {
-        appState: any;
+        appState: AppState;
         /** When set, display this node instead of following appState.active_node. */
         pinnedNodeId?: NodeId | null;
         /**
@@ -99,19 +101,7 @@
     async function copySequent() {
         const text = sequent?.sequent;
         if (!text) return;
-        try {
-            await navigator.clipboard.writeText(text);
-        } catch {
-            // Fallback for webviews without clipboard API permission.
-            const ta = document.createElement("textarea");
-            ta.value = text;
-            ta.style.position = "fixed";
-            ta.style.opacity = "0";
-            document.body.appendChild(ta);
-            ta.select();
-            document.execCommand("copy");
-            ta.remove();
-        }
+        await copyText(text);
         justCopied = true;
         if (_copiedTimer !== null) clearTimeout(_copiedTimer);
         _copiedTimer = setTimeout(() => { justCopied = false; _copiedTimer = null; }, 1200);
@@ -137,7 +127,6 @@
             const px = entries[0].contentRect.width;
             const charWidth = charWidthEstimatorEl!.offsetWidth;
             const newWidth = Math.floor(px / charWidth);
-            console.debug("resize to new width: " + newWidth);
             width = newWidth;
         });
 

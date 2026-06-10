@@ -5,7 +5,7 @@
  * On Windows / Linux they use the conventional text form (Ctrl, Alt, Shift).
  *
  * Usage:
- *   import { kbd } from "$lib/shortcuts";
+ *   import { kbd } from "$lib/core/shortcuts";
  *   kbd("mod+S")   → "⌘S"  (macOS)  or  "Ctrl+S"  (Win/Linux)
  *   kbd("mod+shift+O") → "⌘⇧O"  or  "Ctrl+Shift+O"
  *   kbd("mod+,")   → "⌘,"  or  "Ctrl+,"
@@ -15,6 +15,34 @@ const isMac: boolean =
     typeof navigator !== "undefined" &&
     (navigator.platform.startsWith("Mac") ||
         navigator.userAgent.includes("Mac OS"));
+
+/**
+ * Test whether a keyboard event matches a shortcut string like "mod+shift+O".
+ * "mod" is \u2318 on macOS and Ctrl elsewhere.
+ */
+export function matchesShortcut(e: KeyboardEvent, shortcut: string): boolean {
+    let mod = false, shift = false, alt = false, ctrl = false;
+    let key = "";
+    for (const part of shortcut.split("+")) {
+        switch (part.toLowerCase()) {
+            case "mod":   mod = true; break;
+            case "shift": shift = true; break;
+            case "alt":   alt = true; break;
+            case "ctrl":  ctrl = true; break;
+            default:      key = part.toLowerCase();
+        }
+    }
+    const modPressed = isMac ? e.metaKey : e.ctrlKey;
+    // On non-Mac, "mod" and "ctrl" are both the Ctrl key.
+    const ctrlOk = isMac ? e.ctrlKey === ctrl : e.ctrlKey === (ctrl || mod);
+    return (
+        e.key.toLowerCase() === key &&
+        modPressed === mod &&
+        e.shiftKey === shift &&
+        e.altKey === alt &&
+        ctrlOk
+    );
+}
 
 /**
  * Format a shortcut string for the current platform.

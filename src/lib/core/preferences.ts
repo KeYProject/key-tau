@@ -1,6 +1,6 @@
 import { writable } from "svelte/store";
 import type { ConnectionConfig } from "./api";
-import type { BackendFlavor } from "./backends/registry";
+import type { BackendFlavor } from "$lib/backends/registry";
 
 // ── Font preset options ──────────────────────────────────────────────────────
 
@@ -38,13 +38,17 @@ export type Preferences = {
     jarPaths: Record<string, string>;
     fonts: {
         global: FontConfig;
-        tree: PaneFont;
-        sequent: PaneFont;
-        goals: PaneFont;
+        /** Per-pane overrides, keyed by PaneDef.id. Missing key = use global. */
+        panes: Record<string, PaneFont>;
     };
 };
 
 // ── Defaults ─────────────────────────────────────────────────────────────────
+
+export const DEFAULT_PANE_FONT: PaneFont = {
+    useOverride: false,
+    font: { family: "system-ui, -apple-system, sans-serif", size: 13 },
+};
 
 export const DEFAULT_PREFS: Preferences = {
     // Default to local-TCP: once the user configures a JAR path, the app will
@@ -53,10 +57,11 @@ export const DEFAULT_PREFS: Preferences = {
     flavor: "key-rust",
     jarPaths: {},
     fonts: {
-        global:  { family: "system-ui, -apple-system, sans-serif", size: 14 },
-        tree:    { useOverride: true,  font: { family: "system-ui, -apple-system, sans-serif", size: 13 } },
-        sequent: { useOverride: true,  font: { family: "monospace", size: 14 } },
-        goals:   { useOverride: false, font: { family: "system-ui, -apple-system, sans-serif", size: 13 } },
+        global: { family: "system-ui, -apple-system, sans-serif", size: 14 },
+        panes: {
+            tree:    { useOverride: true, font: { family: "system-ui, -apple-system, sans-serif", size: 13 } },
+            sequent: { useOverride: true, font: { family: "monospace", size: 14 } },
+        },
     },
 };
 
@@ -76,14 +81,33 @@ function loadPrefs(): Preferences {
                 flavor: (saved.flavor as BackendFlavor | undefined) ?? DEFAULT_PREFS.flavor,
                 connection: migrateConnection(saved.connection),
                 jarPaths: { ...(saved.jarPaths ?? {}) },
-                fonts: {
-                    ...DEFAULT_PREFS.fonts,
-                    ...(saved.fonts ?? {}),
-                },
+                fonts: migrateFonts(saved.fonts),
             };
         }
     } catch {}
     return structuredClone(DEFAULT_PREFS);
+}
+
+/**
+ * Migrate font preferences. The old shape stored pane overrides as direct
+ * keys (`fonts.tree`, `fonts.sequent`, …); the current shape keeps them under
+ * `fonts.panes` so new panes need no schema change.
+ */
+function migrateFonts(f: any): Preferences["fonts"] {
+    if (!f || typeof f !== "object") return structuredClone(DEFAULT_PREFS.fonts);
+    const global: FontConfig = { ...DEFAULT_PREFS.fonts.global, ...(f.global ?? {}) };
+    const panes: Record<string, PaneFont> = {};
+    if (f.panes && typeof f.panes === "object") {
+        for (const [k, v] of Object.entries(f.panes)) panes[k] = v as PaneFont;
+    } else {
+        // Old flat shape: every non-"global" key was a pane override.
+        for (const [k, v] of Object.entries(f)) {
+            if (k !== "global" && v && typeof v === "object" && "useOverride" in (v as object)) {
+                panes[k] = v as PaneFont;
+            }
+        }
+    }
+    return { global, panes };
 }
 
 /** Migrate old ConnectionConfig shapes to the current union. */
@@ -108,11 +132,8 @@ preferences.subscribe((p) => {
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
-/** Resolve the effective font for a named pane (falls back to global). */
-export function effectiveFont(
-    prefs: Preferences,
-    pane: "tree" | "sequent" | "goals",
-): FontConfig {
-    const p = prefs.fonts[pane];
-    return p.useOverride ? p.font : prefs.fonts.global;
+/** Resolve the effective font for a pane id (falls back to global). */
+export function effectiveFont(prefs: Preferences, paneId: string): FontConfig {
+    const p = prefs.fonts.panes[paneId];
+    return p?.useOverride ? p.font : prefs.fonts.global;
 }

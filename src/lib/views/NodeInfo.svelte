@@ -1,6 +1,6 @@
 <script lang="ts">
-    import type { NodeId, NodeTextDesc, PrintOptions } from "$lib/api";
-    import type { AppState } from "$lib/AppState.svelte.ts";
+    import type { NodeId, NodeTextDesc, PrintOptions } from "$lib/core/api";
+    import type { AppState } from "$lib/core/AppState.svelte.ts";
 
     type Props = {
         appState: AppState;

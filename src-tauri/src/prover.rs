@@ -4,13 +4,11 @@ use std::io;
 use std::process::Stdio;
 use std::str::FromStr;
 
-use bstr::BString;
 use futures::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use futures::{select, FutureExt};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::{Emitter, State};
-use thiserror::Error;
 use tokio::sync::{mpsc, oneshot};
 
 // ── Connection config ──────────────────────────────────────────────────────
@@ -483,32 +481,52 @@ struct Request<'a, T> {
     params: Option<T>,
 }
 
-#[derive(Debug, Error)]
+#[derive(Debug)]
 enum ReadError {
-    #[error(transparent)]
     Io(io::Error),
-    #[error(transparent)]
     Parse(ParseError),
-    #[error("invalid json payload: {0}")]
     InvalidJson(serde_json::Error),
 }
 
-#[derive(Debug, Error)]
+impl std::fmt::Display for ReadError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ReadError::Io(e) => e.fmt(f),
+            ReadError::Parse(e) => e.fmt(f),
+            ReadError::InvalidJson(e) => write!(f, "invalid json payload: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for ReadError {}
+
+#[derive(Debug)]
 enum ParseError {
-    #[error("need more data")]
     NeedMoreData,
-    #[error("unexpected token {found}, expected {expected}")]
-    UnexpectedToken { expected: BString, found: BString },
-    #[error("invalid string: {0}")]
+    UnexpectedToken { expected: String, found: String },
     InvalidString(std::str::Utf8Error),
-    #[error("invalid integer: {0}")]
     InvalidInt(std::num::ParseIntError),
 }
+
+impl std::fmt::Display for ParseError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ParseError::NeedMoreData => write!(f, "need more data"),
+            ParseError::UnexpectedToken { expected, found } => {
+                write!(f, "unexpected token {found:?}, expected {expected:?}")
+            }
+            ParseError::InvalidString(e) => write!(f, "invalid string: {e}"),
+            ParseError::InvalidInt(e) => write!(f, "invalid integer: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for ParseError {}
 
 fn parse_message(data: &[u8]) -> Result<(&[u8], usize), ParseError> {
     let mut parser = Parser { data, bytes_read: 0 };
 
-    if memchr::memmem::find(parser.data, b"\r\n\r\n").is_none() {
+    if !parser.data.windows(4).any(|w| w == b"\r\n\r\n") {
         return Err(ParseError::NeedMoreData);
     }
 
@@ -539,9 +557,10 @@ impl<'a> Parser<'a> {
     }
 
     fn consume_lit(&mut self, lit: &[u8]) -> Result<(), ParseError> {
-        let rem = self.data.strip_prefix(lit).ok_or(ParseError::UnexpectedToken {
-            expected: BString::new(lit.to_vec()),
-            found: BString::new(self.data.to_vec()),
+        let rem = self.data.strip_prefix(lit).ok_or_else(|| ParseError::UnexpectedToken {
+            expected: String::from_utf8_lossy(lit).into_owned(),
+            // Only the start of the buffer is useful in the message.
+            found: String::from_utf8_lossy(&self.data[..self.data.len().min(40)]).into_owned(),
         })?;
         self.data = rem;
         self.bytes_read += lit.len();

@@ -1,4 +1,5 @@
 <script lang="ts">
+    import type { AppState } from "$lib/core/AppState.svelte.ts";
     import {
         type NodeStatus,
         type TermActionDesc,
@@ -6,13 +7,14 @@
         type NodeTextDesc,
         type TermActionId,
         TermActionKind,
-    } from "$lib/api";
-    import ContextMenu from "./ContextMenu.svelte";
+    } from "$lib/core/api";
+    import ContextMenu from "$lib/components/ContextMenu.svelte";
+    import { copyText } from "$lib/core/clipboard";
 
     type Match = { start: number; end: number };
 
     type Props = {
-        appState: any;
+        appState: AppState;
         sequent: NodeTextDesc;
         /**
          * Classification of the node whose sequent is shown.
@@ -223,19 +225,7 @@
     async function copyTerm() {
         const text = clickedTermText();
         contextMenuState.open = false;
-        if (!text) return;
-        try {
-            await navigator.clipboard.writeText(text);
-        } catch {
-            const ta = document.createElement("textarea");
-            ta.value = text;
-            ta.style.position = "fixed";
-            ta.style.opacity = "0";
-            document.body.appendChild(ta);
-            ta.select();
-            document.execCommand("copy");
-            ta.remove();
-        }
+        if (text) await copyText(text);
     }
 
     /** Build the final list of MenuItems to render. */
@@ -288,10 +278,6 @@
         }
 
         const textStart = spans[index].textStart;
-        console.debug(
-            `goal/actions: piece=${JSON.stringify(spans[index].content.slice(0, 40))} ` +
-            `caret=${textStart} printId=${sequent.id.nodeTextId} node=${sequent.id.nodeId?.nodeId}`,
-        );
         appState.client
             .goalActions(sequent.id, textStart)
             .then((actions: TermActionDesc[]) => {

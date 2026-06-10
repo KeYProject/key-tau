@@ -1,5 +1,5 @@
 import type { Client, NodeId, NodeStatus, ProofId, ServerStatus } from "./api";
-import type { BackendCapabilities } from "./backends/registry";
+import type { BackendCapabilities } from "$lib/backends/registry";
 import type { ReactiveSignal } from "./reactive.svelte";
 
 export type AppState = {

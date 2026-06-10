@@ -3,7 +3,7 @@ import {
     type BackendFlavor,
     type BackendCapabilities,
     getBackend,
-} from "./backends/registry";
+} from "$lib/backends/registry";
 
 export type ConnectionConfig =
     /** Spawn the JAR and talk to it over stdin/stdout (`--std` flag). */
@@ -110,8 +110,6 @@ export class Client {
             params: payload,
         });
 
-        console.debug(resp);
-
         if (resp.error) {
             const err = new ApiError();
             err.code    = resp.error.code;
@@ -141,14 +139,6 @@ export class Client {
             },
             $class: "org.keyproject.key.api.data.LoadParams",
         };
-
-        // if (params.bootClassPath) {
-        //     framed.bootClassPath = { uri: params.bootClassPath };
-        // }
-
-        // if (params.classPath) {
-        //     framed.classPath = params.classPath.map((x) => ({ uri: x }));
-        // }
 
         if (params.includes) {
             framed.includes = params.includes.map((x) => ({ uri: x }));
@@ -229,6 +219,11 @@ export class Client {
 
     public async goalActions(id: NodeTextId, caretPosition: number) {
         return await this.send("goal/actions", [id, caretPosition]);
+    }
+
+    /** Release a print-out registered by goalPrint on the server. */
+    public async goalFreePrint(id: NodeTextId): Promise<void> {
+        await this.send("goal/free", [id]);
     }
 
     public async applyAction(id: TermActionId): Promise<boolean> {

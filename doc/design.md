@@ -1,344 +1,224 @@
-# KeyUI — Extension Design
+# KeyUI — Design & Architecture
 
-This document describes the extension points built into KeyUI.  
-Each section explains the concept, lists the exact files involved, and gives a
-minimal worked example.
+KeyUI is a Tauri 2 desktop application with a Svelte 5 (runes) frontend.
+It talks to a KeY prover server (a Java process) over JSON-RPC.
 
----
-
-## Table of Contents
-
-1. [Adding a new backend](#1-adding-a-new-backend)
-2. [Adding a new preference pane](#2-adding-a-new-preference-pane)
-3. [Architecture overview](#3-architecture-overview)
+This document describes the architecture and the extension mechanisms.
+Step-by-step guides for common extension tasks are in [howto.md](howto.md).
 
 ---
 
-## 1. Adding a new backend
+## 1. High-level structure
 
-### Concept
-
-A *backend* is a running Java server that the UI communicates with over
-JSON-RPC (either via stdio for a local process or TCP for a remote one).
-Each backend is described by a `BackendDef` object that carries an identifier,
-display strings, a display order, and a `BackendCapabilities` record that tells
-the UI which features the server supports.
-
-The registry (`src/lib/backends/registry.ts`) uses Vite's `import.meta.glob`
-to auto-discover every file inside `src/lib/backends/defs/`.  
-**No existing file needs to change** — drop a new definition file and the UI
-picks it up automatically.
-
-### Files involved
-
-| Path | Role |
-|------|------|
-| `src/lib/backends/types.ts` | `BackendDef` and `BackendCapabilities` type definitions |
-| `src/lib/backends/registry.ts` | Auto-discovers `defs/*.ts`, exports `BACKENDS` and `getBackend()` |
-| `src/lib/backends/defs/*.ts` | One file per backend — **the only file you create** |
-
-### `BackendDef` shape
-
-```typescript
-// src/lib/backends/types.ts
-export type BackendCapabilities = {
-    /** Server returns NodeTextDesc.terms — enables interactive taclet application. */
-    hasTermSpans: boolean;
-    /** Server returns NodeTextDesc.tacletAppInfo. */
-    hasTacletInfo: boolean;
-    /** proof/save RPC is available. */
-    hasSave: boolean;
-    /** proof/script and proof/macro RPCs are available. */
-    hasScriptMacro: boolean;
-};
-
-export type BackendDef = {
-    id: string;           // stored in preferences; must be unique
-    label: string;        // shown in the Backend preferences pane
-    description: string;  // one-sentence hint shown below the label
-    order?: number;       // display order (lower = first); default 99
-    capabilities: BackendCapabilities;
-};
+```
+keyui/
+├── src/                  Svelte frontend
+│   ├── routes/
+│   │   └── +page.svelte  Root: builds AppState + ActionContext, renders
+│   │                     Header, Toolbar, workspace panes, StatusBar
+│   └── lib/
+│       ├── core/         App-wide services and state (no UI)
+│       ├── backends/     Backend registry        (drop-in defs/*.ts)
+│       ├── panes/        Workspace pane registry (drop-in defs/*.ts)
+│       ├── actions/      Menu/toolbar/shortcut registry (drop-in defs/*.ts)
+│       ├── views/        Pane content components
+│       └── components/   Shell & generic widgets
+├── src-tauri/src/        Rust side
+│   ├── lib.rs            Tauri entry — manages ProverState
+│   └── prover.rs         JSON-RPC transport (spawn JAR / TCP), commands:
+│                         connect, send_msg, probe_tcp
+└── doc/                  This documentation
 ```
 
-### Step-by-step
+### `src/lib/core/` — services and state
 
-**1. Create the definition file**
+| File | Responsibility |
+|------|----------------|
+| `api.ts` | `Client`: JSON-RPC methods (`load`, `goalPrint`, `goalActions`, …) via the Tauri `send_msg` command; response normalisation; `ApiError` |
+| `AppState.svelte.ts` | The `AppState` type shared by all panes: client, current proof, active node, server status, capabilities, `proofTreeChanged` signal |
+| `connection.svelte.ts` | `ConnectionManager`: applies a `ConnectionConfig`, shows the "server already running" choice, resumes proofs after reconnect, subscribes to Rust `prover:status` events |
+| `files.svelte.ts` | `FileOps`: open / reopen / save dialogs + persistent recent-files list |
+| `preferences.ts` | `Preferences` type, defaults, localStorage persistence, migrations, `effectiveFont()` |
+| `sequentLayout.svelte.ts` | `SequentLayout` (singleton `sequents`): tab/column state of the sequent area |
+| `theme.svelte.ts` | Dark/light theme state (singleton `theme`) |
+| `shortcuts.ts` | `kbd()` platform-aware display, `matchesShortcut()` key-event matching |
+| `reactive.svelte.ts` | `ReactiveSignal` — broadcast counter for cross-component invalidation |
+| `clipboard.ts` | `copyText()` with webview fallback |
 
-```typescript
-// src/lib/backends/defs/my-backend.ts
-import type { BackendDef } from '../types';
+### Registries (drop-in extension points)
 
-export const backend: BackendDef = {
-    id: 'my-backend',
-    label: 'My Backend',
-    description: 'Short description shown in the preferences dialog.',
-    order: 4,
-    capabilities: {
-        hasTermSpans: true,
-        hasTacletInfo: true,
-        hasSave: false,
-        hasScriptMacro: false,
-    },
-};
-```
+Every registry scans a `defs/` directory with Vite's `import.meta.glob`:
+**dropping in one definition file is enough — no existing code changes.**
 
-That is the only file you need to create or modify.
+| Registry | Definition type | What one def provides |
+|----------|-----------------|-----------------------|
+| `backends/defs/` | `BackendDef` | id, label, description, `BackendCapabilities` flags |
+| `panes/defs/` | `PaneDef` | id, label, order, default flex, min width, chrome, component |
+| `actions/defs/` | `ActionDef` | one definition drives the menu item, the toolbar button, *and* the keyboard shortcut |
+| `components/preferences/defs/` | `PrefSectionDef` | a section of the Preferences dialog with its draft handling |
 
-**2. Verify the result**
+The only explicit list is the menu *bar* itself (which top-level menus
+exist, and in which order): `actions/menus.ts`.
 
-- The Backend preference pane shows the new entry automatically.
-- `getBackend('my-backend').capabilities` returns the correct flags.
-- Selecting the backend in preferences adjusts which UI elements are enabled
-  (e.g. Save is hidden when `hasSave` is `false`).
+### `views/` vs `components/`
 
-### How capability flags gate UI features
-
-| Flag | Where it is checked |
-|------|---------------------|
-| `hasSave` | `src/lib/components/header/Header.svelte` — Save menu item is hidden |
-| `hasTermSpans` / `hasTacletInfo` | Available via `appState.capabilities`; add checks where needed |
-| `hasScriptMacro` | Available via `appState.capabilities` for future script/macro UI |
-
-To gate a new UI element on a capability, read `appState.capabilities` (which
-is kept in sync with the selected backend by `src/routes/+page.svelte`):
-
-```svelte
-{#if appState.capabilities.hasSave}
-    <button onclick={saveProof}>Save…</button>
-{/if}
-```
-
-### Server-side requirements
-
-All backends must follow the unified JSON-RPC field names established during
-the 2025 server alignment:
-
-| JSON field | Meaning |
-|------------|---------|
-| `sequent` | Plain-text sequent string in `NodeTextDesc` |
-| `tacletAppInfo` | Taclet application info string in `NodeTextDesc` |
-| `env/dispose` | Method to free an environment (not `disposeEnv`) |
-
-See `server/rust-api/.../NodeTextDesc.java` and
-`server/solidity-api/.../EnvApi.java` for reference implementations.
+- `views/` are the pane contents: `ProofTree`, `SequentArea` → `SequentPane` →
+  `Sequent` → `TermTree`, `GoalsPanel`, `NodeInfo`.
+- `components/` are application chrome and generic widgets: `Header` (menu
+  bar), `Toolbar`, `StatusBar`, `Panel`, `Modal`, `ContextMenu`,
+  `ResizeHandle`, `PreferencesDialog` + `preferences/` sections.
 
 ---
 
-## 2. Adding a new preference pane
+## 2. Startup and data flow
 
-### Concept
-
-Preferences are split into *sections*, each rendered as a sidebar entry in the
-Preferences dialog.  Every section owns its draft state, knows how to
-initialise itself from saved preferences, and knows how to merge its draft back
-into the full `Preferences` object on save.
-
-The section registry (`src/lib/components/preferences/registry.ts`) is an
-ordered array of `PrefSectionDef` objects.  `PreferencesDialog.svelte` is a
-pure shell that iterates this array — **it never needs to change** when a new
-section is added.
-
-### Files involved
-
-| Path | Role |
-|------|------|
-| `src/lib/components/preferences/registry.ts` | Ordered array of section definitions — **only file to edit** |
-| `src/lib/components/preferences/*.svelte` | One component per section |
-| `src/lib/components/PreferencesDialog.svelte` | Shell — renders sidebar + active section; never touched |
-| `src/lib/preferences.ts` | `Preferences` type and default values |
-
-### `PrefSectionDef` shape
-
-```typescript
-// src/lib/components/preferences/registry.ts
-export type PrefSectionDef = {
-    id: string;                          // unique key
-    label: string;                       // sidebar label
-    icon: string;                        // single character / emoji shown in sidebar
-    component: Component<{ draft: any }>; // Svelte component
-    /** Extract a working copy from saved preferences. */
-    createDraft(prefs: Preferences): any;
-    /** Merge the draft back into a full Preferences object. */
-    applyDraft(draft: any, prefs: Preferences): Preferences;
-};
+```
++page.svelte
+  ├─ creates Client, AppState, FileOps, ConnectionManager
+  ├─ builds ActionContext { appState, files, openPreferences, reportError, quit }
+  ├─ onMount: connection.start()
+  │     ├─ applies the saved ConnectionConfig (silent mode: no error
+  │     │  dialog, an already-running server is used without asking)
+  │     └─ subscribes to the Rust "prover:status" event
+  ├─ renders <Header ctx>, <Toolbar ctx>, panes from PANES, <StatusBar>
+  └─ dispatches keyboard shortcuts to SHORTCUT_ACTIONS
 ```
 
-### Shared CSS utilities
+### Connection model
 
-`PreferencesDialog.svelte` injects a set of utility classes into every section
-component via `:global` rules scoped to `.content`.  You can use these class
-names in your section without defining them:
+`ConnectionConfig` (in `core/api.ts`, mirrored by the Rust enum in
+`prover.rs`):
 
-| Class | Purpose |
-|-------|---------|
-| `.section-label` | Uppercase section heading |
-| `.hint` | Small italic hint paragraph |
-| `.options` | Vertical stack of radio-card options |
-| `.option` | Individual radio card (highlights on selection) |
-| `.opt-body`, `.opt-name`, `.opt-desc` | Text layout inside a radio card |
-| `.row` | Horizontal flex row for form fields |
-| `.field`, `.field.wide`, `.field.narrow` | Flex-column form field |
-| `.input` | Styled `<input>` or `<select>` |
+| Variant | Behaviour |
+|---------|-----------|
+| `local-stdin` | Rust spawns `java -jar api.jar --std`, stdio transport |
+| `local-tcp { port }` | Rust spawns `--server PORT`, connects via TCP (with retry); survives UI restarts |
+| `tcp { host, port }` | connect to an externally started server |
 
-Section-specific styles go in the component's own `<style>` block (scoped
-automatically by Svelte).
+The JAR path is configured **per backend** in Preferences → Backend
+(`preferences.jarPaths[flavor]`). Connection logic:
 
-### Step-by-step
+- On startup, or when applying a `local-tcp` config: the port is probed
+  (`probe_tcp`). If a server is already listening, it is used directly on
+  startup; on an explicit user action a dialog offers "use existing" vs
+  "restart local JAR".
+- After every successful connect, `proof/list` is queried — the server keeps
+  its state across connections, so the most recent proof is resumed.
+- The StatusBar polls the port while disconnected and labels its button
+  "Reconnect" (server reachable) or "Start Server" (JAR would be spawned).
 
-**1. Add the new field(s) to `Preferences`**
+### Rust side (`src-tauri/src/prover.rs`)
 
-```typescript
-// src/lib/preferences.ts
-export type Preferences = {
-    connection: ConnectionConfig;
-    flavor: BackendFlavor;
-    fonts: { ... };
-    mySection: { enabled: boolean; value: string }; // ← add
-};
+- One background worker thread per connection (`async_io`, **not** tokio —
+  use `async_io::Timer`, never `tokio::time`, inside workers).
+- `Content-Length`-framed JSON-RPC; requests matched to responses by id.
+- `KillOnDrop` guard terminates a spawned JAR when the connection is replaced
+  or the app exits.
+- `connect` waits until the server answers a `meta/version` ping, so the JVM
+  startup race is absorbed before the command returns.
 
-export const DEFAULT_PREFS: Preferences = {
-    ...
-    mySection: { enabled: false, value: 'default' }, // ← add default
-};
-```
+### Backend capabilities
 
-Also update `loadPrefs()` to include the new key in the shallow-merge so
-existing saved preferences get the default value:
-
-```typescript
-return {
-    ...DEFAULT_PREFS,
-    ...saved,
-    mySection: { ...DEFAULT_PREFS.mySection, ...(saved.mySection ?? {}) },
-    fonts: { ... },
-};
-```
-
-**2. Create the section component**
-
-The component receives a `draft` prop that is a Svelte 5 reactive proxy.
-Mutate it directly — changes flow back to the dialog automatically.
-
-```svelte
-<!-- src/lib/components/preferences/MySectionSection.svelte -->
-<script lang="ts">
-    type Draft = { enabled: boolean; value: string };
-    let { draft }: { draft: Draft } = $props();
-</script>
-
-<h3 class="section-label">My Section</h3>
-<p class="hint">Configure something useful.</p>
-
-<label class="option">
-    <input type="checkbox" bind:checked={draft.enabled} />
-    <div class="opt-body">
-        <span class="opt-name">Enable feature</span>
-        <span class="opt-desc">Turns the feature on or off.</span>
-    </div>
-</label>
-
-{#if draft.enabled}
-    <div class="row">
-        <div class="field">
-            <label for="my-value">Value</label>
-            <input id="my-value" class="input" bind:value={draft.value} />
-        </div>
-    </div>
-{/if}
-```
-
-**3. Register the section**
-
-Add one entry to `PREF_SECTIONS` in the registry.  The array order controls
-the sidebar order.
-
-```typescript
-// src/lib/components/preferences/registry.ts
-import MySectionSection from './MySectionSection.svelte';
-
-export const PREF_SECTIONS: PrefSectionDef[] = [
-    // ... existing sections ...
-    {
-        id: 'mySection',
-        label: 'My Section',
-        icon: '✦',
-        component: MySectionSection as Component<{ draft: any }>,
-        createDraft: (p) => ({ ...p.mySection }),
-        applyDraft:  (d, p) => ({ ...p, mySection: d }),
-    },
-];
-```
-
-That is all.  The new tab appears in the sidebar, persists across sessions, and
-participates in Cancel/Save correctly.
+`appState.capabilities` (a `BackendCapabilities` record) is kept in sync with
+the selected backend by an `$effect` in `+page.svelte`. UI elements gate on it
+(e.g. the Save action sets `visible: ctx.appState.capabilities.hasSave`).
 
 ---
 
-## 3. Architecture overview
+## 3. The sequent rendering pipeline
 
 ```
-src/
-├── lib/
-│   ├── backends/
-│   │   ├── types.ts          BackendDef, BackendCapabilities
-│   │   ├── registry.ts       BACKENDS[], getBackend() — glob auto-discovery
-│   │   └── defs/
-│   │       ├── key-rust.ts
-│   │       ├── key-java.ts
-│   │       └── keyther-solidity.ts
-│   │
-│   ├── components/
-│   │   └── preferences/
-│   │       ├── registry.ts            PREF_SECTIONS[]
-│   │       ├── BackendSection.svelte
-│   │       ├── ConnectionSection.svelte
-│   │       └── FontsSection.svelte
-│   │
-│   ├── api.ts          Client class — JSON-RPC over Tauri IPC
-│   ├── AppState.svelte AppState type (client, proof, active_node, capabilities)
-│   ├── preferences.ts  Preferences type, store, load/save helpers
-│   └── sequentTabs.ts  Tab/column state for the sequent area
-│
-├── routes/
-│   └── +page.svelte    Root layout — workspace, pane resizing, tab management
-│
-src-tauri/src/
-├── lib.rs     Tauri app entry — manages ProverState
-└── prover.rs  JSON-RPC proxy (local stdio or TCP), KillOnDrop child guard
+goal/print (server)            NodeTextDesc { sequent, terms, tacletAppInfo }
+        │   terms = nested NodeTextSpan { start, end, children } — positions
+        │   relative to the parent span (KeY PositionTable convention)
+        ▼
+TermTree.expandTerms()         flat list of text pieces with absolute offsets
+        ▼
+inline <span> per piece        (real spans, NOT buttons — buttons are atomic
+        │                       inline boxes and break multi-line flow)
+        ▼ click
+goal/actions (server)          caret = piece.textStart; server resolves the
+        │                      position via InitialPositionTable
+        ▼
+taclet context menu            server rule order preserved (find rules first);
+                               first 8 flat, rest in "More rules" submenus
 ```
 
-### Data flow for backend selection
+The hover highlight and "Copy term" both reuse the span-group data computed by
+`expandTerms`, so what highlights is exactly what gets copied.
 
-```
-User picks backend in Preferences
-        │
-        ▼
-preferences store updated (flavor = 'key-rust')
-        │
-        ▼
-$effect in +page.svelte
-   client.setFlavor(flavor)          — Client stores the string
-   appState.capabilities = getBackend(flavor).capabilities
-        │
-        ▼
-Components read appState.capabilities to show/hide features
-Client.goalPrint() returns normalised NodeTextDesc (no adapter needed
-after server-side field unification)
+### Sequent area layout
+
+`SequentLayout` (singleton `sequents`) holds an array of columns, each with
+tabs. A tab is either *following* (`nodeId: null`, tracks the active node) or
+*pinned* to a node. The proof tree's context menu calls
+`sequents.openInTab/openInSplit` directly — no prop drilling.
+
+---
+
+## 4. Preferences
+
+`Preferences` (in `core/preferences.ts`) is persisted to localStorage with
+shallow-merge + migration on load. Notable fields:
+
+- `flavor` — selected backend id
+- `jarPaths` — `Record<backendId, string>` for local server JARs
+- `connection` — the `ConnectionConfig`
+- `fonts.global` + `fonts.panes[paneId]` — per-pane font overrides, keyed by
+  `PaneDef.id`; the Fonts section iterates the pane registry, so new panes
+  appear automatically
+
+The Preferences dialog is a shell over `components/preferences/registry.ts`
+(`PREF_SECTIONS`): each section owns `createDraft`/`applyDraft` and a Svelte
+component that mutates its draft (Svelte 5 deep proxies). Saving rebuilds the
+`Preferences` object section by section and reconnects when the connection
+config or the active backend's JAR path changed.
+
+---
+
+## 5. Menus, toolbar, and shortcuts
+
+A single `ActionDef` describes everything about a user action:
+
+```typescript
+{
+    id: "file.open",
+    label: "Open…",
+    shortcut: "mod+O",                          // displayed AND key-bound
+    icon: '<path d="…"/>',                      // 16×16 SVG inner markup
+    menu:    { menu: "file", group: 1, order: 10 },
+    toolbar: { order: 20, label: "Open", sep: true },
+    enabled: (ctx) => …,                        // optional, reactive
+    visible: (ctx) => …,                        // optional, reactive
+    run:     (ctx) => ctx.files.openPicker(),
+}
 ```
 
-### Data flow for preferences save
+- `Header.svelte` renders the menu bar from `MENUS` × `menuActions(id)`;
+  separators are drawn between different `group` numbers.
+- `Toolbar.svelte` renders all actions with a `toolbar` placement; an action
+  may supply a custom widget (`toolbar.component`) — the Auto Proof button
+  with its running state does this.
+- `+page.svelte` dispatches `keydown` events against `SHORTCUT_ACTIONS`.
+- Dynamic menu sections (e.g. Recent Files) implement `items(ctx)` returning
+  the entries to render under the action's label.
 
-```
-User edits fields in a section component
-        │  (draft is a Svelte 5 deep proxy — mutations are tracked)
-        ▼
-PreferencesDialog.save()
-   for each section: p = sec.applyDraft(drafts[sec.id], p)
-   preferences.set(p)                — persisted to localStorage
-   if connection changed: onApply(p.connection)
-        │
-        ▼
-+page.svelte $effect re-runs, updates client flavor + capabilities
-onApply triggers Client.connect() for TCP or defers for local
-```
+All run with the shared `ActionContext`; predicates are re-evaluated
+reactively because they read `$state`-backed objects during render.
+
+---
+
+## 6. Server protocol notes
+
+- JSON-RPC 2.0; the Rust layer frames with `Content-Length` (stdio/TCP).
+  The server also supports `--websocket` (one JSON message per frame).
+- Responses embed `$class` discriminators (Gson `RuntimeClassNameTypeAdapterFactory`);
+  requests that need them add `$class` in `core/api.ts`.
+- Known server quirks normalised in `api.ts`: `NodeDesc` serialises its node
+  id field as `nodeid` and `children: null` for leaves (`proofGoals`
+  normalises both).
+- The unified field names across all backends: `NodeTextDesc.sequent`,
+  `NodeTextDesc.terms`, `NodeTextDesc.tacletAppInfo`; environments are
+  disposed via `env/dispose`.
+- `proof/list` returns the proofs alive on the server (used for resume; older
+  JARs without it degrade gracefully).

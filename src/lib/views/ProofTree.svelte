@@ -1,16 +1,12 @@
 <script lang="ts">
     import { untrack } from "svelte";
-    import type { Client, NodeId, NodeStatus, ProofId, TreeNodeDesc } from "$lib/api";
+    import type { Client, NodeId, NodeStatus, ProofId, TreeNodeDesc } from "$lib/core/api";
     import ContextMenu from "$lib/components/ContextMenu.svelte";
-    import NodeInfo from "$lib/components/proof_tree/NodeInfo.svelte";
+    import NodeInfo from "$lib/views/NodeInfo.svelte";
+    import { sequents } from "$lib/core/sequentLayout.svelte";
+    import type { AppState } from "$lib/core/AppState.svelte.ts";
 
-    type Props = {
-        appState: any;
-        onOpenInTab?: (nodeId: NodeId, label: string, status: NodeStatus) => void;
-        onOpenInSplit?: (nodeId: NodeId, label: string, status: NodeStatus) => void;
-    };
-
-    let { appState, onOpenInTab, onOpenInSplit }: Props = $props();
+    let { appState }: { appState: AppState } = $props();
 
     /** Derive NodeStatus from a node's display name. */
     function nodeStatus(node: TreeNodeDesc): NodeStatus {
@@ -182,7 +178,7 @@
 
     async function expandNode(index: number) {
         const item = nodes[index];
-        if (item.kind !== "real" || item.loading) return;
+        if (item.kind !== "real" || item.loading || appState.proof == null) return;
 
         item.loading = true;
         try {
@@ -519,7 +515,7 @@
         <button
             class="ctx-action"
             onclick={() => {
-                onOpenInTab?.(ctxMenu.node!.id, nodeTabLabel(ctxMenu.node!), nodeStatus(ctxMenu.node!));
+                sequents.openInTab(ctxMenu.node!.id, nodeTabLabel(ctxMenu.node!), nodeStatus(ctxMenu.node!));
                 ctxMenu.open = false;
             }}
         >
@@ -529,7 +525,7 @@
         <button
             class="ctx-action"
             onclick={() => {
-                onOpenInSplit?.(ctxMenu.node!.id, nodeTabLabel(ctxMenu.node!), nodeStatus(ctxMenu.node!));
+                sequents.openInSplit(ctxMenu.node!.id, nodeTabLabel(ctxMenu.node!), nodeStatus(ctxMenu.node!));
                 ctxMenu.open = false;
             }}
         >

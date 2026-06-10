@@ -1,11 +1,12 @@
 <script lang="ts">
-    import Panel from '$lib/main/Panel.svelte';
-    import Sequent from '$lib/main/Sequent.svelte';
-    import type { SequentColumn } from '$lib/sequentTabs';
+    import Panel from '$lib/components/Panel.svelte';
+    import Sequent from '$lib/views/Sequent.svelte';
+    import type { SequentColumn } from '$lib/core/sequentLayout.svelte';
+    import type { AppState } from '$lib/core/AppState.svelte.ts';
 
     type Props = {
         column: SequentColumn;
-        appState: any;
+        appState: AppState;
         /** True when there are multiple columns — enables the × column-close button. */
         showClose: boolean;
         onTabClose: (tabId: string) => void;
