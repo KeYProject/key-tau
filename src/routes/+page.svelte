@@ -263,9 +263,14 @@
 
             // For local-TCP: check whether something is already listening on the port.
             // If so, ask the user: use the existing server or spawn a fresh local one.
+            // On startup (silent) prefer the existing server without asking.
             if (config.type === "local-tcp") {
                 const port = config.port;
                 const running = await appState.client.probeTcp("localhost", port);
+                if (running && silent) {
+                    await doConnect({ type: "tcp", host: "localhost", port }, null);
+                    return;
+                }
                 if (running) {
                     await new Promise<void>((resolve) => {
                         confirmChoice = {
@@ -300,6 +305,19 @@
         // Reset proof state — server may have changed.
         appState.proof = null;
         appState.active_node = null;
+        // The server keeps proofs across connections: resume the most recent one.
+        try {
+            const proofs = await appState.client.proofList();
+            if (proofs.length > 0) {
+                const id = proofs[proofs.length - 1];
+                appState.proof = id;
+                const root = await appState.client.proofTreeRoot(id);
+                appState.active_node = root.id;
+                appState.proofTreeChanged.notify();
+            }
+        } catch {
+            // Older server without proof/list — nothing to resume.
+        }
     }
 
     let unlistenStatus: UnlistenFn | null = null;

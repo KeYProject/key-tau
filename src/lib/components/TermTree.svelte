@@ -245,13 +245,13 @@
 
         if (total === 0) {
             return [
-                { kind: 'copy' },
-                { kind: 'sep' },
                 { kind: 'item', label: 'No rules applicable', action: null as any },
+                { kind: 'sep' },
+                { kind: 'copy' },
             ];
         }
 
-        const items: MenuItem[] = [{ kind: 'copy' }];
+        const items: MenuItem[] = [];
 
         function addSection(label: string, actions: TermActionDesc[]) {
             if (actions.length === 0) return;
@@ -266,6 +266,9 @@
         addSection('Taclets', taclets);
         addSection('Macros',  macros);
         addSection('Other',   other);
+
+        items.push({ kind: 'sep' });
+        items.push({ kind: 'copy' });
 
         return items;
     });

@@ -38,10 +38,34 @@
         disconnected: "Server disconnected",
     };
 
-    /** Label for the reconnect button depends on connection type. */
-    const reconnectLabel = $derived(
-        appState.client.config.type === "tcp" ? "Reconnect" : "Start Server"
-    );
+    /**
+     * Whether a server is currently reachable at the configured address.
+     * Polled while disconnected so the button says "Reconnect" when a server
+     * is running and "Start Server" when one would have to be spawned.
+     */
+    let serverReachable = $state(false);
+
+    $effect(() => {
+        if (appState.serverStatus !== "disconnected") return;
+        const cfg = appState.client.config;
+        if (cfg.type === "local-stdin") { serverReachable = false; return; }
+
+        const host = cfg.type === "tcp" ? cfg.host : "localhost";
+        const port = cfg.port;
+        let cancelled = false;
+        const check = async () => {
+            try {
+                const up = await appState.client.probeTcp(host, port);
+                if (!cancelled) serverReachable = up;
+            } catch { /* probe unavailable */ }
+        };
+        check();
+        const timer = setInterval(check, 3000);
+        return () => { cancelled = true; clearInterval(timer); };
+    });
+
+    /** "Reconnect" when a server is listening; "Start Server" when we'd spawn one. */
+    const reconnectLabel = $derived(serverReachable ? "Reconnect" : "Start Server");
 
     function reconnect() {
         // Pass the stored config; applyConnection in +page.svelte resolves jar path

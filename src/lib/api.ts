@@ -165,6 +165,16 @@ export class Client {
         return await this.send("proofTree/root", proof);
     }
 
+    /**
+     * Lists the proofs currently loaded on the server. The server keeps its
+     * state across client connections, so this allows resuming after a
+     * reconnect. Older servers without this endpoint will throw.
+     */
+    public async proofList(): Promise<ProofId[]> {
+        const res = await this.send("proof/list", null);
+        return Array.isArray(res) ? res : [];
+    }
+
     public async proofTreeChildren(
         proof: ProofId,
         nodeId: NodeId,
