@@ -6,6 +6,32 @@
     // Open goals as a flat list of NodeDesc entries.
     let openGoals = $state<NodeDesc[]>([]);
     let loading   = $state(false);
+    // Abbreviated one-line sequent per goal, keyed by node id.
+    let goalTexts = $state<Record<string, string>>({});
+
+    const ABBREV_LEN = 80;
+
+    /** Collapse the printed sequent to one abbreviated line. */
+    function abbreviate(sequent: string): string {
+        const oneLine = sequent.replace(/\s+/g, " ").trim();
+        return oneLine.length > ABBREV_LEN ? oneLine.slice(0, ABBREV_LEN - 1) + "…" : oneLine;
+    }
+
+    /** Fetch abbreviated sequents for the listed goals (best-effort). */
+    async function loadGoalTexts(goals: NodeDesc[]) {
+        const texts: Record<string, string> = {};
+        for (const g of goals) {
+            try {
+                const print = await appState.client.goalPrint(g.nodeId, {
+                    unicode: false, width: 10000, indentation: 0, pure: true, termLabels: false,
+                });
+                texts[g.nodeId.nodeId] = abbreviate(print.sequent);
+            } catch {
+                // leave fallback label
+            }
+        }
+        goalTexts = texts;
+    }
 
     /**
      * Collect all leaf nodes from the NodeDesc tree returned by proofGoals.
@@ -24,6 +50,7 @@
             // One server call returns the open goals (a list; children inline when present).
             const roots = await appState.client.proofGoals(appState.proof, true, false);
             openGoals = roots.flatMap(collectLeaves);
+            loadGoalTexts(openGoals);
         } catch (err) {
             console.error('GoalsPanel: failed to load goals', err);
             openGoals = [];
@@ -55,9 +82,13 @@
         <ul class="goal-list">
             {#each openGoals as g}
                 <li>
-                    <button class="goal-btn" onclick={() => selectGoal(g.nodeId)}>
-                        <span class="goal-id">{g.nodeId.nodeId}</span>
-                        {g.description || g.branchLabel || 'Open Goal'}
+                    <button
+                        class="goal-btn"
+                        onclick={() => selectGoal(g.nodeId)}
+                        title={goalTexts[g.nodeId.nodeId] ?? ''}
+                    >
+                        <span class="goal-id">#{g.nodeId.nodeId}</span>
+                        <span class="goal-text">{goalTexts[g.nodeId.nodeId] || 'Open Goal'}</span>
                     </button>
                 </li>
             {/each}
@@ -125,5 +156,12 @@
         opacity: 0.35;
         font-size: 0.85em;
         flex-shrink: 0;
+    }
+
+    .goal-text {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        min-width: 0;
     }
 </style>
