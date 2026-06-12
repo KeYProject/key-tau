@@ -1,5 +1,6 @@
 <script lang="ts">
     import { open as openDialog } from "@tauri-apps/plugin-dialog";
+    import Modal from '$lib/components/Modal.svelte';
     import { BACKENDS } from '$lib/backends/registry';
     import { isTauri } from '$lib/core/platform';
     import type { ConnDraft } from './defs/backend';
@@ -30,6 +31,19 @@
 
     function clearJar(flavor: string) {
         draft.jarPaths[flavor] = "";
+    }
+
+    /** Connection currently edited in the small dialog (a reference into the draft). */
+    let editConn = $state<ConnDraft | null>(null);
+
+    /** One-line summary of a connection's parameters. */
+    function connSummary(c: ConnDraft): string {
+        switch (c.mode) {
+            case 'local-tcp':   return `port ${c.localPort}`;
+            case 'tcp':         return `${c.host}:${c.tcpPort}`;
+            case 'websocket':   return c.wsUrl;
+            case 'local-stdin': return 'stdin/stdout';
+        }
     }
 
     const MODES = [
@@ -86,26 +100,9 @@
                                     <option value={m.value}>{m.label}</option>
                                 {/each}
                             </select>
-
-                            {#if conn.mode === 'local-tcp'}
-                                <input
-                                    type="number" class="input port-input" title="Port"
-                                    bind:value={conn.localPort} min="1" max="65535" placeholder="6789"
-                                />
-                            {:else if conn.mode === 'tcp'}
-                                <input
-                                    type="text" class="input host-input" title="Host"
-                                    bind:value={conn.host} placeholder="localhost" spellcheck="false"
-                                />
-                                <input
-                                    type="number" class="input port-input" title="Port"
-                                    bind:value={conn.tcpPort} min="1" max="65535" placeholder="6789"
-                                />
-                            {:else if conn.mode === 'websocket'}
-                                <input
-                                    type="text" class="input url-input" title="WebSocket URL"
-                                    bind:value={conn.wsUrl} placeholder="ws://localhost:6790" spellcheck="false"
-                                />
+                            <span class="conn-summary" title={connSummary(conn)}>{connSummary(conn)}</span>
+                            {#if conn.mode !== 'local-stdin'}
+                                <button class="jar-btn" onclick={() => (editConn = conn)}>Edit…</button>
                             {/if}
                         </div>
                     </div>
@@ -114,6 +111,54 @@
         </label>
     {/each}
 </div>
+
+<!-- Connection-parameter dialog (the card row only shows a summary) -->
+<Modal open={editConn !== null} onclose={() => (editConn = null)}>
+    {#if editConn}
+        <h2 class="edit-title">Connection settings</h2>
+        {#if editConn.mode === 'local-tcp'}
+            <div class="row">
+                <div class="field narrow">
+                    <label for="conn-local-port">Port</label>
+                    <input
+                        id="conn-local-port" type="number" class="input"
+                        bind:value={editConn.localPort} min="1" max="65535" placeholder="6789"
+                    />
+                </div>
+            </div>
+        {:else if editConn.mode === 'tcp'}
+            <div class="row">
+                <div class="field wide">
+                    <label for="conn-host">Host</label>
+                    <input
+                        id="conn-host" type="text" class="input"
+                        bind:value={editConn.host} placeholder="localhost" spellcheck="false"
+                    />
+                </div>
+                <div class="field narrow">
+                    <label for="conn-port">Port</label>
+                    <input
+                        id="conn-port" type="number" class="input"
+                        bind:value={editConn.tcpPort} min="1" max="65535" placeholder="6789"
+                    />
+                </div>
+            </div>
+        {:else if editConn.mode === 'websocket'}
+            <div class="row">
+                <div class="field wide">
+                    <label for="conn-ws-url">WebSocket URL</label>
+                    <input
+                        id="conn-ws-url" type="text" class="input"
+                        bind:value={editConn.wsUrl} placeholder="ws://localhost:6790" spellcheck="false"
+                    />
+                </div>
+            </div>
+        {/if}
+        <div class="edit-actions">
+            <button class="done-btn" onclick={() => (editConn = null)}>Done</button>
+        </div>
+    {/if}
+</Modal>
 
 <style>
     .option.selected {
@@ -189,10 +234,51 @@
 
     .jar-clear { padding: 2px 6px; }
 
-    /* The shared :global(.input) utility sets width:100%; these need the
-       extra specificity (element + two classes) to size the row correctly. */
-    .setting-row select.conn-select { flex: 2 1 0; width: auto; min-width: 140px; }
-    .setting-row input.port-input   { flex: 0 0 76px; width: 76px; }
-    .setting-row input.host-input   { flex: 1 1 0; width: auto; min-width: 90px; }
-    .setting-row input.url-input    { flex: 3 1 0; width: auto; min-width: 0; }
+    /* The shared :global(.input) utility sets width:100%; this needs the
+       extra specificity (element + two classes) to size within the row. */
+    .setting-row select.conn-select { flex: 0 1 auto; width: auto; min-width: 0; }
+
+    .conn-summary {
+        flex: 1;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        font-size: 12px;
+        font-family: ui-monospace, monospace;
+        opacity: 0.6;
+    }
+
+    /* ── Connection-parameter dialog ── */
+    .edit-title {
+        margin: 0 0 14px;
+        font-size: 15px;
+        font-weight: 600;
+        padding-right: 28px; /* room for Modal's × button */
+    }
+
+    .edit-actions {
+        display: flex;
+        justify-content: flex-end;
+        margin-top: 14px;
+    }
+
+    .done-btn {
+        padding: 6px 18px;
+        border-radius: 5px;
+        font-size: 13px;
+        cursor: pointer;
+        font-family: inherit;
+        background: var(--c-active-outline);
+        border: 1px solid transparent;
+        color: #000;
+        font-weight: 500;
+    }
+
+    .done-btn:hover { filter: brightness(1.1); }
+
+    /* The shared .row/.field/.input utilities are provided by
+       PreferencesDialog's :global rules and also apply inside this dialog
+       (it is rendered within the .content subtree). Give it some width: */
+    :global(.modal) .row { min-width: 300px; }
 </style>

@@ -225,6 +225,11 @@
         display: flex;
         flex-direction: column;
         gap: 2px;
+        /* Fill the card and allow shrinking: without min-width:0 a long
+           unbreakable child (e.g. a JAR filename) inflates the card's
+           min-content width and the rows overflow instead of ellipsizing. */
+        flex: 1;
+        min-width: 0;
     }
 
     .content :global(.opt-name) { font-size: 13px; font-weight: 500; }
