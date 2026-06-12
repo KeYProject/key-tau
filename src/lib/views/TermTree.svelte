@@ -224,7 +224,7 @@
 
     async function copyTerm() {
         const text = clickedTermText();
-        contextMenuState.open = false;
+        closeMenu();
         if (text) await copyText(text);
     }
 
@@ -300,9 +300,55 @@
             });
     }
 
+    // ── "More rules" submenu ──────────────────────────────────────────────
+    // Rendered position:fixed so it escapes the scrollable popup (a CSS
+    // :hover submenu inside an overflow container would be clipped).
+
+    let openSub = $state<SubItem | null>(null);
+    let subTop = $state(0);
+    let subLeft = $state(0);
+    let subEl: HTMLDivElement | null = $state(null);
+    let _subCloseTimer: ReturnType<typeof setTimeout> | null = null;
+
+    function openSubmenu(e: MouseEvent, item: SubItem) {
+        cancelCloseSub();
+        const row = (e.currentTarget as HTMLElement).getBoundingClientRect();
+        subTop = row.top - 4;
+        subLeft = row.right + 2;
+        openSub = item;
+    }
+
+    // Clamp the submenu into the viewport once it has been rendered.
+    $effect(() => {
+        if (!openSub || !subEl) return;
+        const r = subEl.getBoundingClientRect();
+        const margin = 8;
+        if (r.right > window.innerWidth) {
+            subLeft = Math.max(margin, window.innerWidth - r.width - margin);
+        }
+        if (r.bottom > window.innerHeight) {
+            subTop = Math.max(margin, window.innerHeight - r.height - margin);
+        }
+    });
+
+    function scheduleCloseSub() {
+        cancelCloseSub();
+        _subCloseTimer = setTimeout(() => { openSub = null; }, 250);
+    }
+
+    function cancelCloseSub() {
+        if (_subCloseTimer !== null) { clearTimeout(_subCloseTimer); _subCloseTimer = null; }
+    }
+
+    function closeMenu() {
+        contextMenuState.open = false;
+        openSub = null;
+        cancelCloseSub();
+    }
+
     function applyAction(id: TermActionId) {
         if (!id) return; // "No rules applicable" sentinel
-        contextMenuState.open = false;
+        closeMenu();
         appState.client
             .applyAction(id)
             .then((ok: boolean) => {
@@ -337,7 +383,7 @@
 
     <ContextMenu
         open={contextMenuState.open}
-        onClose={() => (contextMenuState.open = false)}
+        onClose={closeMenu}
         positionX={contextMenuState.x}
         positionY={contextMenuState.y}
     >
@@ -366,24 +412,39 @@
 
             {:else if item.kind === 'sub'}
                 <!-- svelte-ignore a11y_no_static_element_interactions -->
-                <div class="menu-submenu-host">
-                    <div class="menu-item menu-has-sub">
-                        <span>{item.label}</span>
-                        <span class="menu-arrow">▶</span>
-                    </div>
-                    <div class="menu-submenu">
-                        {#each item.children as child}
-                            <button
-                                class="menu-item"
-                                onclick={() => applyAction(child.action)}
-                            >
-                                {child.label}
-                            </button>
-                        {/each}
-                    </div>
+                <!-- svelte-ignore a11y_click_events_have_key_events -->
+                <div
+                    class="menu-item menu-has-sub"
+                    class:sub-open={openSub === item}
+                    onmouseenter={(e) => openSubmenu(e, item)}
+                    onmouseleave={scheduleCloseSub}
+                    onclick={(e) => openSubmenu(e, item)}
+                >
+                    <span>{item.label}</span>
+                    <span class="menu-arrow">▶</span>
                 </div>
             {/if}
         {/each}
+
+        {#if openSub}
+            <!-- svelte-ignore a11y_no_static_element_interactions -->
+            <div
+                class="menu-submenu"
+                style="top:{subTop}px; left:{subLeft}px;"
+                bind:this={subEl}
+                onmouseenter={cancelCloseSub}
+                onmouseleave={scheduleCloseSub}
+            >
+                {#each openSub.children as child}
+                    <button
+                        class="menu-item"
+                        onclick={() => applyAction(child.action)}
+                    >
+                        {child.label}
+                    </button>
+                {/each}
+            </div>
+        {/if}
     </ContextMenu>
 </div>
 
@@ -486,10 +547,6 @@
     }
 
     /* ── Submenu ──────────────────────────────────────────────────────────── */
-    .menu-submenu-host {
-        position: relative;
-    }
-
     .menu-has-sub {
         /* give the arrow a consistent gap */
         gap: 8px;
@@ -508,29 +565,23 @@
         margin-left: 12px;
     }
 
+    /* position:fixed escapes the scrollable popup; clamped by the $effect. */
     .menu-submenu {
-        display: none;
-        position: absolute;
-        left: 100%;
-        top: -4px;         /* align with the parent row */
+        position: fixed;
         background: var(--c-panel-2, #2a2a2a);
         border: 1px solid var(--c-border, #444);
         border-radius: 6px;
         box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
         min-width: 180px;
         max-width: 340px;
-        max-height: 60vh;
+        max-height: calc(100vh - 16px);
         overflow-y: auto;
         padding: 4px 0;
         z-index: 1001;
     }
 
-    .menu-submenu-host:hover .menu-submenu {
-        display: block;
-    }
-
-    /* Highlight the parent row while the submenu is open */
-    .menu-submenu-host:hover > .menu-item {
+    /* Highlight the parent row while its submenu is open */
+    .menu-item.sub-open {
         background: var(--c-accent, #4a7fd4);
         color: #fff;
     }

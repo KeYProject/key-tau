@@ -9,7 +9,7 @@ import { get } from "svelte/store";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type { ConnectionConfig } from "./api";
 import type { AppState } from "./AppState.svelte.ts";
-import { preferences } from "./preferences";
+import { preferences, connectionFor } from "./preferences";
 import { isTauri } from "./platform";
 
 /** Modal choice shown when a server is already listening on the local port. */
@@ -126,11 +126,38 @@ export class ConnectionManager {
     }
 
     /**
+     * Apply a connection after the user switched backends. When still
+     * connected to the previous backend's server, ask before disconnecting;
+     * declining keeps the current connection (the preference is saved either
+     * way and takes effect on the next connect).
+     */
+    async applyAfterBackendSwitch(config: ConnectionConfig, backendLabel: string) {
+        if (this.appState.serverStatus !== "connected") {
+            await this.apply(config);
+            return;
+        }
+        this.confirm = {
+            message:
+                `You are still connected to the previous backend's server. ` +
+                `Disconnect and connect to ${backendLabel}?`,
+            yes: `Connect to ${backendLabel}`,
+            no: "Stay connected",
+            onYes: async () => {
+                this.confirm = null;
+                await this.apply(config);
+            },
+            onNo: () => {
+                this.confirm = null;
+            },
+        };
+    }
+
+    /**
      * Connect on startup and subscribe to the Rust-side status events.
      * Returns the unlisten function (call from onDestroy).
      */
     async start(): Promise<UnlistenFn> {
-        this.apply(get(preferences).connection, { silent: true });
+        this.apply(connectionFor(get(preferences)), { silent: true });
         if (!isTauri) {
             // No Rust side: the WebSocket transport reports disconnects itself.
             return () => {};

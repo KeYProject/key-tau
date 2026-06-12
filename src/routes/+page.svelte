@@ -126,7 +126,7 @@
 
     {#if connection.confirm}
         <Modal open={true} onclose={connection.confirm.onNo} closeOnBackdrop={false}>
-            <h2 style="margin:0 0 10px; font-size:15px;">Server already running</h2>
+            <h2 style="margin:0 0 10px; font-size:15px;">Server connection</h2>
             <p style="margin:0 0 16px; font-size:13px; opacity:0.8;">{connection.confirm.message}</p>
             <div class="confirm-row">
                 <button class="confirm-btn" onclick={connection.confirm.onNo}>{connection.confirm.no}</button>
@@ -137,7 +137,10 @@
 
     <PreferencesDialog
         open={showPreferencesDialog}
-        onApply={(config) => connection.apply(config)}
+        onApply={(config, info) =>
+            info.backendSwitched
+                ? connection.applyAfterBackendSwitch(config, info.backendLabel)
+                : connection.apply(config)}
         onClose={() => (showPreferencesDialog = false)}
     />
 

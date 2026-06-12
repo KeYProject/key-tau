@@ -28,7 +28,12 @@ export type PaneFont = {
 };
 
 export type Preferences = {
-    connection: ConnectionConfig;
+    /**
+     * Connection settings per backend, keyed by backend id. Each backend
+     * remembers its own connection; switching backends switches connections.
+     * Missing key = DEFAULT_CONNECTION.
+     */
+    connections: Record<string, ConnectionConfig>;
     /** Which server backend to connect to. Determines capability flags and response normalisation. */
     flavor: BackendFlavor;
     /**
@@ -50,10 +55,12 @@ export const DEFAULT_PANE_FONT: PaneFont = {
     font: { family: "system-ui, -apple-system, sans-serif", size: 13 },
 };
 
+// Default to local-TCP: once the user configures a JAR path, the app will
+// spawn it and connect over TCP.  Falls back gracefully if no JAR is set.
+export const DEFAULT_CONNECTION: ConnectionConfig = { type: "local-tcp", port: 6789 };
+
 export const DEFAULT_PREFS: Preferences = {
-    // Default to local-TCP: once the user configures a JAR path, the app will
-    // spawn it and connect over TCP.  Falls back gracefully if no JAR is set.
-    connection: { type: "local-tcp", port: 6789 },
+    connections: {},
     flavor: "key-rust",
     jarPaths: {},
     fonts: {
@@ -81,7 +88,7 @@ function loadPrefs(): Preferences {
                 ...DEFAULT_PREFS,
                 ...saved,
                 flavor: (saved.flavor as BackendFlavor | undefined) ?? DEFAULT_PREFS.flavor,
-                connection: migrateConnection(saved.connection),
+                connections: migrateConnections(saved),
                 jarPaths: { ...(saved.jarPaths ?? {}) },
                 fonts: migrateFonts(saved.fonts),
             };
@@ -112,16 +119,39 @@ function migrateFonts(f: any): Preferences["fonts"] {
     return { global, panes };
 }
 
+/**
+ * Migrate connection settings: the old shape stored one global `connection`,
+ * the current shape stores one per backend under `connections`.
+ */
+function migrateConnections(saved: any): Record<string, ConnectionConfig> {
+    const result: Record<string, ConnectionConfig> = {};
+    if (saved.connections && typeof saved.connections === "object") {
+        for (const [flavor, c] of Object.entries(saved.connections)) {
+            result[flavor] = migrateConnection(c);
+        }
+    } else if (saved.connection) {
+        // Old single global connection: it belonged to the active backend.
+        const flavor = saved.flavor ?? DEFAULT_PREFS.flavor;
+        result[flavor] = migrateConnection(saved.connection);
+    }
+    return result;
+}
+
 /** Migrate old ConnectionConfig shapes to the current union. */
 function migrateConnection(c: any): ConnectionConfig {
-    if (!c || typeof c !== "object") return DEFAULT_PREFS.connection;
+    if (!c || typeof c !== "object") return structuredClone(DEFAULT_CONNECTION);
     // Old format: { type: "local" } → local-tcp (backward-compatible default)
     if (c.type === "local") return { type: "local-tcp", port: c.port ?? 6789 };
     if (c.type === "local-stdin") return { type: "local-stdin" };
     if (c.type === "local-tcp")   return { type: "local-tcp", port: c.port ?? 6789 };
     if (c.type === "tcp")         return { type: "tcp", host: c.host ?? "localhost", port: c.port ?? 6789 };
     if (c.type === "websocket")   return { type: "websocket", url: c.url ?? "ws://localhost:6790" };
-    return DEFAULT_PREFS.connection;
+    return structuredClone(DEFAULT_CONNECTION);
+}
+
+/** The connection config of a backend (the active one by default). */
+export function connectionFor(prefs: Preferences, flavor: string = prefs.flavor): ConnectionConfig {
+    return prefs.connections[flavor] ?? structuredClone(DEFAULT_CONNECTION);
 }
 
 export const preferences = writable<Preferences>(loadPrefs());

@@ -16,7 +16,7 @@
     let left = $state(0);
 
     // Every time the menu opens (or the requested position changes) reset to the
-    // click coordinates, then nudge inward if the rendered box would overflow the viewport.
+    // click coordinates, then clamp the rendered box into the viewport.
     $effect(() => {
         if (!open) return;
         const x = positionX;
@@ -26,8 +26,13 @@
         tick().then(() => {
             if (!menuEl) return;
             const r = menuEl.getBoundingClientRect();
-            if (r.right  > window.innerWidth)  left = x - r.width;
-            if (r.bottom > window.innerHeight) top  = y - r.height;
+            const margin = 8;
+            if (r.right > window.innerWidth) left = x - r.width;
+            if (r.bottom > window.innerHeight) top = y - r.height;
+            // Never position above/left of the viewport — combined with the
+            // max-height, the menu scrolls instead of being cut off.
+            left = Math.max(margin, Math.min(left, window.innerWidth - r.width - margin));
+            top  = Math.max(margin, top);
         });
     });
 
@@ -69,6 +74,9 @@
         z-index: 1000;
         min-width: 180px;
         max-width: 340px;
+        /* Tall menus scroll instead of being cut off at the viewport edge. */
+        max-height: calc(100vh - 16px);
+        overflow-y: auto;
         padding: 4px 0;
         font-size: 13px;
         user-select: none;

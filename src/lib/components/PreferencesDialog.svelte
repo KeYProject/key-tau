@@ -1,13 +1,21 @@
 <script lang="ts">
     import Modal from "$lib/components/Modal.svelte";
-    import { preferences } from "$lib/core/preferences";
+    import { preferences, connectionFor } from "$lib/core/preferences";
     import type { ConnectionConfig } from "$lib/core/api";
+    import { getBackend } from "$lib/backends/registry";
     import { PREF_SECTIONS } from "./preferences/registry";
 
     type Props = {
         open: boolean;
-        /** Called when the saved connection config changes so the app can reconnect. */
-        onApply: (config: ConnectionConfig) => void;
+        /**
+         * Called when the active connection should change (connection edited,
+         * JAR changed, or the backend switched). `backendSwitched` lets the
+         * caller ask before disconnecting from a live server.
+         */
+        onApply: (
+            config: ConnectionConfig,
+            info: { backendSwitched: boolean; backendLabel: string },
+        ) => void;
         onClose: () => void;
     };
 
@@ -40,20 +48,24 @@
     // ── Save ──────────────────────────────────────────────────────────────
 
     function save() {
-        const prevConn = $preferences.connection;
+        const prev = $preferences;
         // Apply every section's draft in order to build the new preferences.
-        let p = $preferences;
+        let p = prev;
         for (const sec of PREF_SECTIONS) {
             p = sec.applyDraft(drafts[sec.id], p);
         }
-        const prevJarPaths = $preferences.jarPaths ?? {};
         preferences.set(p);
-        // Reconnect if the connection config changed, or if the JAR path for the
-        // active backend changed (e.g. user just configured local mode for the first time).
-        const connChanged = JSON.stringify(prevConn) !== JSON.stringify(p.connection);
-        const jarChanged  = (prevJarPaths[p.flavor] ?? "") !== (p.jarPaths?.[p.flavor] ?? "");
-        if (connChanged || jarChanged) {
-            onApply(p.connection);
+
+        // Reconnect when the backend switched, its connection changed, or its
+        // JAR path changed. Each backend has its own connection settings.
+        const backendSwitched = prev.flavor !== p.flavor;
+        const prevConn = connectionFor(prev, p.flavor);
+        const newConn = connectionFor(p);
+        const connChanged = JSON.stringify(prevConn) !== JSON.stringify(newConn);
+        const jarChanged =
+            (prev.jarPaths?.[p.flavor] ?? "") !== (p.jarPaths?.[p.flavor] ?? "");
+        if (backendSwitched || connChanged || jarChanged) {
+            onApply(newConn, { backendSwitched, backendLabel: getBackend(p.flavor).label });
         }
         onClose();
     }

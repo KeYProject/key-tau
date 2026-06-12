@@ -36,7 +36,7 @@ key-tau/
 |------|----------------|
 | `api.ts` | `Client`: JSON-RPC methods (`load`, `goalPrint`, `goalActions`, …) via the Tauri `send_msg` command; response normalisation; `ApiError` |
 | `AppState.svelte.ts` | The `AppState` type shared by all panes: client, current proof, active node, server status, capabilities, `proofTreeChanged` signal |
-| `connection.svelte.ts` | `ConnectionManager`: applies a `ConnectionConfig`, shows the "server already running" choice, resumes proofs after reconnect, subscribes to Rust `prover:status` events |
+| `connection.svelte.ts` | `ConnectionManager`: applies a `ConnectionConfig`, shows the "server already running" and "switch backend?" choices, resumes proofs after reconnect, subscribes to Rust `prover:status` events |
 | `files.svelte.ts` | `FileOps`: open / reopen / save dialogs + persistent recent-files list |
 | `preferences.ts` | `Preferences` type, defaults, localStorage persistence, migrations, `effectiveFont()` |
 | `sequentLayout.svelte.ts` | `SequentLayout` (singleton `sequents`): tab/column state of the sequent area |
@@ -98,8 +98,11 @@ exist, and in which order): `actions/menus.ts`.
 | `tcp { host, port }` | connect to an externally started server |
 | `websocket { url }` | connect to a server started with `--websocket`; the only mode in the browser build (no Rust side there — `core/wsTransport.ts` speaks JSON-RPC directly, one message per frame) |
 
-The JAR path is configured **per backend** in Preferences → Backend
-(`preferences.jarPaths[flavor]`). Connection logic:
+The JAR path **and the connection settings** are configured **per backend**
+in Preferences → Backend (`preferences.jarPaths[flavor]`,
+`preferences.connections[flavor]`) — switching backends switches to that
+backend's connection. When the backend changes while a server is connected,
+a dialog asks before disconnecting. Connection logic:
 
 - On startup, or when applying a `local-tcp` config: the port is probed
   (`probe_tcp`). If a server is already listening, it is used directly on
@@ -166,7 +169,8 @@ shallow-merge + migration on load. Notable fields:
 
 - `flavor` — selected backend id
 - `jarPaths` — `Record<backendId, string>` for local server JARs
-- `connection` — the `ConnectionConfig`
+- `connections` — `Record<backendId, ConnectionConfig>` (each backend keeps
+  its own connection; old single-`connection` preferences are migrated)
 - `fonts.global` + `fonts.panes[paneId]` — per-pane font overrides, keyed by
   `PaneDef.id`; the Fonts section iterates the pane registry, so new panes
   appear automatically
