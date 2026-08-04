@@ -77,7 +77,7 @@ jobs:
   # ── Browser build: the static frontend (SPA) ──────────────────────────────
   # In a browser the app talks to the prover server over WebSocket
   # (start the server with --websocket and configure the URL in
-  # Preferences → Connection).
+  # Preferences → Backend).
   web:
     runs-on: ubuntu-22.04
     steps:
