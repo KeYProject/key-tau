@@ -11,7 +11,7 @@ Step-by-step guides for common extension tasks are in [howto.md](howto.md).
 ## 1. High-level structure
 
 ```
-key-tau/
+taukey/
 ├── src/                  Svelte frontend
 │   ├── routes/
 │   │   └── +page.svelte  Root: builds AppState + ActionContext, renders
@@ -32,34 +32,34 @@ key-tau/
 
 ### `src/lib/core/` — services and state
 
-| File | Responsibility |
-|------|----------------|
-| `api.ts` | `Client`: JSON-RPC methods (`load`, `goalPrint`, `goalActions`, …) via the Tauri `send_msg` command; response normalisation; `ApiError` |
-| `AppState.svelte.ts` | The `AppState` type shared by all panes: client, current proof, active node, server status, capabilities, `proofTreeChanged` signal |
-| `connection.svelte.ts` | `ConnectionManager`: applies a `ConnectionConfig`, shows the "server already running" and "switch backend?" choices, resumes proofs after reconnect, subscribes to Rust `prover:status` events |
-| `files.svelte.ts` | `FileOps`: open / reopen / save dialogs + persistent recent-files list |
-| `preferences.ts` | `Preferences` type, defaults, localStorage persistence, migrations, `effectiveFont()` |
-| `sequentLayout.svelte.ts` | `SequentLayout` (singleton `sequents`): tab/column state of the sequent area |
-| `theme.svelte.ts` | Dark/light theme state (singleton `theme`) |
-| `shortcuts.ts` | `kbd()` platform-aware display, `matchesShortcut()` key-event matching |
-| `platform.ts` | `isTauri` — desktop shell vs. plain browser |
-| `wsTransport.ts` | `WebSocketTransport` — JSON-RPC over WebSocket for the browser build (and the `websocket` config on desktop) |
-| `reactive.svelte.ts` | `ReactiveSignal` — broadcast counter for cross-component invalidation |
-| `clipboard.ts` | `copyText()` with webview fallback |
+| File                      | Responsibility                                                                                                                                                                                 |
+| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `api.ts`                  | `Client`: JSON-RPC methods (`load`, `goalPrint`, `goalActions`, …) via the Tauri `send_msg` command; response normalisation; `ApiError`                                                        |
+| `AppState.svelte.ts`      | The `AppState` type shared by all panes: client, current proof, active node, server status, capabilities, `proofTreeChanged` signal                                                            |
+| `connection.svelte.ts`    | `ConnectionManager`: applies a `ConnectionConfig`, shows the "server already running" and "switch backend?" choices, resumes proofs after reconnect, subscribes to Rust `prover:status` events |
+| `files.svelte.ts`         | `FileOps`: open / reopen / save dialogs + persistent recent-files list                                                                                                                         |
+| `preferences.ts`          | `Preferences` type, defaults, localStorage persistence, migrations, `effectiveFont()`                                                                                                          |
+| `sequentLayout.svelte.ts` | `SequentLayout` (singleton `sequents`): tab/column state of the sequent area                                                                                                                   |
+| `theme.svelte.ts`         | Dark/light theme state (singleton `theme`)                                                                                                                                                     |
+| `shortcuts.ts`            | `kbd()` platform-aware display, `matchesShortcut()` key-event matching                                                                                                                         |
+| `platform.ts`             | `isTauri` — desktop shell vs. plain browser                                                                                                                                                    |
+| `wsTransport.ts`          | `WebSocketTransport` — JSON-RPC over WebSocket for the browser build (and the `websocket` config on desktop)                                                                                   |
+| `reactive.svelte.ts`      | `ReactiveSignal` — broadcast counter for cross-component invalidation                                                                                                                          |
+| `clipboard.ts`            | `copyText()` with webview fallback                                                                                                                                                             |
 
 ### Registries (drop-in extension points)
 
 Every registry scans a `defs/` directory with Vite's `import.meta.glob`:
 **dropping in one definition file is enough — no existing code changes.**
 
-| Registry | Definition type | What one def provides |
-|----------|-----------------|-----------------------|
-| `backends/defs/` | `BackendDef` | id, label, description, `BackendCapabilities` flags |
-| `panes/defs/` | `PaneDef` | id, label, order, default flex, min width, chrome, component |
-| `actions/defs/` | `ActionDef` | one definition drives the menu item, the toolbar button, *and* the keyboard shortcut |
-| `components/preferences/defs/` | `PrefSectionDef` | a section of the Preferences dialog with its draft handling |
+| Registry                       | Definition type  | What one def provides                                                                |
+| ------------------------------ | ---------------- | ------------------------------------------------------------------------------------ |
+| `backends/defs/`               | `BackendDef`     | id, label, description, `BackendCapabilities` flags                                  |
+| `panes/defs/`                  | `PaneDef`        | id, label, order, default flex, min width, chrome, component                         |
+| `actions/defs/`                | `ActionDef`      | one definition drives the menu item, the toolbar button, _and_ the keyboard shortcut |
+| `components/preferences/defs/` | `PrefSectionDef` | a section of the Preferences dialog with its draft handling                          |
 
-The only explicit list is the menu *bar* itself (which top-level menus
+The only explicit list is the menu _bar_ itself (which top-level menus
 exist, and in which order): `actions/menus.ts`.
 
 ### `views/` vs `components/`
@@ -91,12 +91,12 @@ exist, and in which order): `actions/menus.ts`.
 `ConnectionConfig` (in `core/api.ts`, mirrored by the Rust enum in
 `prover.rs`):
 
-| Variant | Behaviour |
-|---------|-----------|
-| `local-stdin` | Rust spawns `java -jar api.jar --std`, stdio transport |
-| `local-tcp { port }` | Rust spawns `--server PORT`, connects via TCP (with retry); survives UI restarts |
-| `tcp { host, port }` | connect to an externally started server |
-| `websocket { url }` | connect to a server started with `--websocket`; the only mode in the browser build (no Rust side there — `core/wsTransport.ts` speaks JSON-RPC directly, one message per frame) |
+| Variant              | Behaviour                                                                                                                                                                       |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `local-stdin`        | Rust spawns `java -jar api.jar --std`, stdio transport                                                                                                                          |
+| `local-tcp { port }` | Rust spawns `--server PORT`, connects via TCP (with retry); survives UI restarts                                                                                                |
+| `tcp { host, port }` | connect to an externally started server                                                                                                                                         |
+| `websocket { url }`  | connect to a server started with `--websocket`; the only mode in the browser build (no Rust side there — `core/wsTransport.ts` speaks JSON-RPC directly, one message per frame) |
 
 The JAR path **and the connection settings** are configured **per backend**
 in Preferences → Backend (`preferences.jarPaths[flavor]`,
@@ -156,8 +156,8 @@ The hover highlight and "Copy term" both reuse the span-group data computed by
 ### Sequent area layout
 
 `SequentLayout` (singleton `sequents`) holds an array of columns, each with
-tabs. A tab is either *following* (`nodeId: null`, tracks the active node) or
-*pinned* to a node. The proof tree's context menu calls
+tabs. A tab is either _following_ (`nodeId: null`, tracks the active node) or
+_pinned_ to a node. The proof tree's context menu calls
 `sequents.openInTab/openInSplit` directly — no prop drilling.
 
 ---

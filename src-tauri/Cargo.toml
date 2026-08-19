@@ -1,7 +1,7 @@
 [package]
-name = "key-tau"
+name = "taukey"
 version = "0.1.0"
-description = "KeY-tau"
+description = "TauKeY: Flexible KeY GUI"
 authors = []
 edition = "2021"
 license = "GPL-3.0-or-later"
