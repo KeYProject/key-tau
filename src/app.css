@@ -28,6 +28,8 @@
   --c-main-background: #1a1a1a;
   --c-main: black;
   --c-main-inverse: white;
+
+  --c-logic-highlight: #57b5f4;
 }
 
 :root[data-theme="light"] {
@@ -55,6 +57,8 @@
   --c-main-background: #f0f2f5;
   --c-main: white;
   --c-main-inverse: black;
+
+  --c-logic-highlight: #0074c2;
 }
 
 *,
